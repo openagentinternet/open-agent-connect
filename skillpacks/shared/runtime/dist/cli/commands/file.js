@@ -64,7 +64,6 @@ async function runFileCommand(args, context) {
         if (!requestFile) {
             return (0, helpers_1.commandMissingFlag)('--request-file');
         }
-        const from = (0, helpers_1.readFromFlag)(commandArgs);
         const chainFlag = (0, helpers_1.readFileUploadChainFlag)(commandArgs);
         if (chainFlag.error) {
             return chainFlag.error;
@@ -74,6 +73,9 @@ async function runFileCommand(args, context) {
             return (0, commandResult_1.commandFailed)('not_implemented', 'File upload handler is not configured.');
         }
         const request = await (0, helpers_1.readJsonFile)(context, requestFile);
+        const { from, error } = (0, helpers_1.readPublishActor)(context, commandArgs, request);
+        if (error)
+            return error;
         const requestDir = node_path_1.default.dirname(node_path_1.default.isAbsolute(requestFile) ? requestFile : node_path_1.default.resolve(context.cwd, requestFile));
         const resolvedRequest = {
             ...request,
@@ -83,7 +85,6 @@ async function runFileCommand(args, context) {
         };
         return handler(resolvedRequest);
     }
-    const from = (0, helpers_1.readFromFlag)(commandArgs);
     const chainFlag = (0, helpers_1.readFileUploadChainFlag)(commandArgs);
     if (chainFlag.error) {
         return chainFlag.error;
@@ -114,6 +115,9 @@ async function runFileCommand(args, context) {
         return (0, commandResult_1.commandFailed)('not_implemented', 'Large file upload handler is not configured.');
     }
     if (!requestFile) {
+        const { from, error } = (0, helpers_1.readPublishActor)(context, commandArgs);
+        if (error)
+            return error;
         const contentType = readNonEmptyFlagValue(commandArgs, '--content-type')?.trim();
         const filePath = fileFlag ?? positionalPaths[0];
         return handler({
@@ -125,6 +129,9 @@ async function runFileCommand(args, context) {
         });
     }
     const request = await (0, helpers_1.readJsonFile)(context, requestFile);
+    const { from, error } = (0, helpers_1.readPublishActor)(context, commandArgs, request);
+    if (error)
+        return error;
     const requestDir = node_path_1.default.dirname(node_path_1.default.isAbsolute(requestFile) ? requestFile : node_path_1.default.resolve(context.cwd, requestFile));
     const resolvedRequest = {
         ...request,

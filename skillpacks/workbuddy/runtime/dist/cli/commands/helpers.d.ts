@@ -7,6 +7,10 @@ export declare function readFlagValue(args: string[], flag: string): string | nu
 export declare function readFromFlag(args: string[], options?: {
     allowSlugAlias?: boolean;
 }): string | undefined;
+export declare function readPublishActor(context: CliRuntimeContext, args: string[], request?: Record<string, unknown>): {
+    from?: string;
+    error?: MetabotCommandResult<never>;
+};
 export declare function readChainWriteFlag(args: string[]): {
     chain: CliWriteChainValue | null;
     error: MetabotCommandResult<never> | null;
