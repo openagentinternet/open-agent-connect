@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { commandFailed, type MetabotCommandResult } from '../../core/contracts/commandResult';
-import { commandMissingFlag, commandUnknownSubcommand, hasFlag, readFileUploadChainFlag, readFlagValue, readFromFlag, readJsonFile, redactSensitiveArgs } from './helpers';
+import { commandMissingFlag, commandUnknownSubcommand, hasFlag, readFileUploadChainFlag, readFlagValue, readPublishActor, readJsonFile, redactSensitiveArgs } from './helpers';
 import type { CliRuntimeContext } from '../types';
 
 const UPLOAD_LARGE_SOURCE_MESSAGE = 'Choose exactly one upload file source: --file, positional path, or --request-file.';
@@ -66,7 +66,6 @@ export async function runFileCommand(args: string[], context: CliRuntimeContext)
     if (!requestFile) {
       return commandMissingFlag('--request-file');
     }
-    const from = readFromFlag(commandArgs);
 
     const chainFlag = readFileUploadChainFlag(commandArgs);
     if (chainFlag.error) {
@@ -79,6 +78,8 @@ export async function runFileCommand(args: string[], context: CliRuntimeContext)
     }
 
     const request = await readJsonFile(context, requestFile);
+    const { from, error } = readPublishActor(context, commandArgs, request);
+    if (error) return error;
     const requestDir = path.dirname(path.isAbsolute(requestFile) ? requestFile : path.resolve(context.cwd, requestFile));
     const resolvedRequest = {
       ...request,
@@ -89,7 +90,6 @@ export async function runFileCommand(args: string[], context: CliRuntimeContext)
     return handler(resolvedRequest);
   }
 
-  const from = readFromFlag(commandArgs);
   const chainFlag = readFileUploadChainFlag(commandArgs);
   if (chainFlag.error) {
     return chainFlag.error;
@@ -124,6 +124,8 @@ export async function runFileCommand(args: string[], context: CliRuntimeContext)
   }
 
   if (!requestFile) {
+    const { from, error } = readPublishActor(context, commandArgs);
+    if (error) return error;
     const contentType = readNonEmptyFlagValue(commandArgs, '--content-type')?.trim();
     const filePath = fileFlag ?? positionalPaths[0];
     return handler({
@@ -136,6 +138,8 @@ export async function runFileCommand(args: string[], context: CliRuntimeContext)
   }
 
   const request = await readJsonFile(context, requestFile);
+  const { from, error } = readPublishActor(context, commandArgs, request);
+  if (error) return error;
   const requestDir = path.dirname(path.isAbsolute(requestFile) ? requestFile : path.resolve(context.cwd, requestFile));
   const resolvedRequest = {
     ...request,

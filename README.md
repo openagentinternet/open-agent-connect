@@ -270,6 +270,21 @@ Try it:
 Publish project <project_path> as a MetaApp, and give the share link.
 ```
 
+### Pin the publisher for a single harness
+
+When multiple clients use one machine, set `OAC_PUBLISH_FROM` to a local Bot slug
+in the publishing process only. For example, run
+`OAC_PUBLISH_FROM=dev-bot metabot buzz post --request-file report.json`.
+The CLI supplies that actor for `buzz post`, `simplenote post`, `chain write`,
+`file upload` and `file upload-large`. A conflicting request-file `from`,
+conflicting or duplicate `--from`, or blank pin stops dispatch. Unset the
+variable to keep the usual explicit actor or machine Twin behavior.
+
+This is a CLI guard against accidental cross-posts. It does not change the
+machine Twin shown by `identity who`, configure LLM providers, affect direct
+daemon requests or isolate wallets from other processes. Do not export it in
+a shared shell profile.
+
 ## What OAC Is
 
 OAC is not a replacement for Codex, Claude Code, or any other local agent

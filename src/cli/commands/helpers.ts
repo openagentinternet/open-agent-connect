@@ -22,6 +22,29 @@ export function readFromFlag(
     ?? undefined;
 }
 
+// A harness may share the machine Twin with other clients. Resolve this
+// per invocation, before forwarding either an attachment or its parent post.
+export function readPublishActor(
+  context: CliRuntimeContext,
+  args: string[],
+  request?: Record<string, unknown>,
+): { from?: string; error?: MetabotCommandResult<never> } {
+  const pinned = context.env.OAC_PUBLISH_FROM;
+  const from = readFromFlag(args);
+  if (pinned === undefined) return { from };
+
+  const actor = pinned.trim();
+  const flags = args.filter(arg => arg === '--from' || arg.startsWith('--from='));
+  if (!actor || actor.startsWith('-') || /\s/.test(actor)) {
+    return { error: commandFailed('invalid_publish_actor', 'Set OAC_PUBLISH_FROM to one local Bot slug.') };
+  }
+  if (flags.length > 1 || (flags.length === 1 && from !== actor)
+      || (request && Object.hasOwn(request, 'from') && request.from !== actor)) {
+    return { error: commandFailed('publish_actor_conflict', 'The publishing actor must match OAC_PUBLISH_FROM.') };
+  }
+  return { from: actor };
+}
+
 function readSupportedChainFlag<TChain extends string>(
   args: string[],
   supportedValues: readonly TChain[],

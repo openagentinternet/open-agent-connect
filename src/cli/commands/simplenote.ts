@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { commandFailed, type MetabotCommandResult } from '../../core/contracts/commandResult';
-import { commandMissingFlag, commandUnknownSubcommand, readChainWriteFlag, readFlagValue, readFromFlag, readJsonFile, redactSensitiveArgs } from './helpers';
+import { commandMissingFlag, commandUnknownSubcommand, readChainWriteFlag, readFlagValue, readPublishActor, readJsonFile, redactSensitiveArgs } from './helpers';
 import type { CliRuntimeContext } from '../types';
 
 function resolveMaybeRelativePath(baseDir: string, filePath: unknown): string | undefined {
@@ -25,7 +25,6 @@ export async function runSimpleNoteCommand(args: string[], context: CliRuntimeCo
   if (!requestFile) {
     return commandMissingFlag('--request-file');
   }
-  const from = readFromFlag(args);
 
   const chainFlag = readChainWriteFlag(args);
   if (chainFlag.error) {
@@ -38,6 +37,8 @@ export async function runSimpleNoteCommand(args: string[], context: CliRuntimeCo
   }
 
   const request = await readJsonFile(context, requestFile);
+  const { from, error } = readPublishActor(context, args, request);
+  if (error) return error;
   const requestDir = path.dirname(path.isAbsolute(requestFile) ? requestFile : path.resolve(context.cwd, requestFile));
   const cover = resolveMaybeRelativePath(requestDir, request.cover);
   const attachments = resolveFileList(requestDir, request.attachments);
