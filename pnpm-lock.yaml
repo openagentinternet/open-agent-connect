@@ -58,8 +58,8 @@ importers:
         specifier: ^1.13.0
         version: 1.13.0
       meta-contract:
-        specifier: ^0.4.16
-        version: 0.4.16
+        specifier: ^0.4.19
+        version: 0.4.19
       pdfjs-dist:
         specifier: ^6.4.299
         version: 6.4.299
@@ -802,8 +802,8 @@ packages:
   md5@2.3.0:
     resolution: {integrity: sha512-T1GITYmFaKuO91vxyoQMFETst+O71VUPEU3ze5GNzDm0OWdP8v1ziTaAEPUr/3kLsY3Sftgz242A1SetQiDL7g==}
 
-  meta-contract@0.4.16:
-    resolution: {integrity: sha512-UQXX3gdM4vTiAK/e7w+5lQUDvv14lBPQ1GQakpJcuKqdipjc+Z6y0SBiQLHaJ5n6rC0ykFOpgzvC/rmyrNqonA==}
+  meta-contract@0.4.19:
+    resolution: {integrity: sha512-uIWXeRG6IAtlpfdYLgpfVTSQpnkZ2rWgZqGGIEfP98KI2b8vz4u0PQRkGMqjZKUTQOmVmjS+l5+RdTcFRDkH+A==}
     engines: {node: '>=12.0.0'}
 
   micromatch@4.0.8:
@@ -1935,7 +1935,7 @@ snapshots:
       crypt: 0.0.2
       is-buffer: 1.1.6
 
-  meta-contract@0.4.16:
+  meta-contract@0.4.19:
     dependencies:
       mvc-scrypt: 0.1.2
       node-fetch: 2.7.0

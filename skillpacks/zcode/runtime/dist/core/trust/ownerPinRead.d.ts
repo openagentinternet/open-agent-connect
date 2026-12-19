@@ -1,4 +1,5 @@
 export declare const DEFAULT_OWNER_PIN_MANAPI_BASE_URL = "https://manapi.metaid.io";
+export declare const DEFAULT_OWNER_PIN_INFO_BASE_URL = "https://file.metaid.io/metafile-indexer";
 export interface LatestOwnerPin {
     pinId: string;
     /** Full pin payload string; null when the pin body is empty (unbound). */
@@ -7,7 +8,10 @@ export interface LatestOwnerPin {
 /** Injectable read seam: latest /info/owner pin for a subject GlobalMetaID, or null. */
 export type OwnerPinReader = (globalMetaId: string) => Promise<LatestOwnerPin | null>;
 export interface OwnerPinReadOptions {
+    /** MANAPI base for the address-scoped routes (steps 2-3). */
     baseUrl?: string;
+    /** metafile-indexer base for the globalmetaid user-info route (step 1). */
+    infoBaseUrl?: string;
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
 }

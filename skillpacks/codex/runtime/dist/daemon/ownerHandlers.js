@@ -15,6 +15,7 @@ const ownerBinding_1 = require("../core/owner/ownerBinding");
 const ownerIdentity_1 = require("../core/owner/ownerIdentity");
 const ownerSigner_1 = require("../core/owner/ownerSigner");
 const rootOwnerIdentity_1 = require("../core/owner/rootOwnerIdentity");
+const trustCacheStore_1 = require("../core/trust/trustCacheStore");
 function rootOwnerFailure(error) {
     if (error instanceof rootOwnerIdentity_1.RootOwnerIdentityError) {
         return (0, commandResult_1.commandFailed)(error.code, error.message);
@@ -123,6 +124,14 @@ function createOwnerDaemonHandlers(input) {
                     signer,
                     ...(input.requestSubsidy ? { requestSubsidy: input.requestSubsidy } : {}),
                 });
+                // The published pin changes the device's root-owner resolution, but
+                // the shared trust cache may still hold the pre-bind "self-root"
+                // entry for up to its TTL — drop it so the Settings deviceBinding
+                // status and the next enforcement read re-resolve immediately
+                // (best-effort: a cache failure must not fail the bind result).
+                await (0, trustCacheStore_1.createTrustCacheStore)(systemHomeDir)
+                    .invalidate(device.globalMetaId)
+                    .catch(() => { });
                 return (0, commandResult_1.commandSuccess)({
                     ownerBinding: {
                         device: device.globalMetaId,

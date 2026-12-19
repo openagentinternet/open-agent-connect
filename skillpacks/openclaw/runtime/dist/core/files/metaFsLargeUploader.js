@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.DEFAULT_METAFS_UPLOADER_BASE_URL = void 0;
+exports.METAFS_MULTIPART_MAX_PARTS = exports.METAFS_MULTIPART_MAX_PART_BYTES = exports.DEFAULT_METAFS_UPLOADER_BASE_URL = void 0;
 exports.createMetaFsLargeUploader = createMetaFsLargeUploader;
 const node_fs_1 = require("node:fs");
 const mvcLargeUploadFunding_1 = require("../chain/mvcLargeUploadFunding");
@@ -9,12 +9,16 @@ const utxoBroadcastErrors_1 = require("../chain/utxoBroadcastErrors");
 const spendQueue_1 = require("../wallet/spendQueue");
 const mvcSponsorLargeUploadFunding_1 = require("./mvcSponsorLargeUploadFunding");
 const metafileUrls_1 = require("./metafileUrls");
+const metaFsRequestAuth_1 = require("./metaFsRequestAuth");
 const metafileUri_1 = require("./metafileUri");
 const uploadLargeFile_1 = require("./uploadLargeFile");
 exports.DEFAULT_METAFS_UPLOADER_BASE_URL = 'https://file.metaid.io/metafile-uploader';
 const METALET_HOST = 'https://www.metalet.space';
 const MVC_NET = 'livenet';
 const DEFAULT_CHUNK_SIZE_BYTES = 1024 * 1024;
+exports.METAFS_MULTIPART_MAX_PART_BYTES = 10 * 1024 * 1024;
+exports.METAFS_MULTIPART_MAX_PARTS = 1000;
+const METAFS_MULTIPART_EXTRA_BYTES = 1024 * 1024;
 const RETRYABLE_ATTEMPTS = 3;
 const RETRYABLE_DELAY_MS = 750;
 function normalizeText(value) {
@@ -106,13 +110,22 @@ async function readJson(input) {
     return parsed;
 }
 async function postMetaFsJson(input) {
+    const rawBody = JSON.stringify(input.body);
+    const authHeaders = input.signer.signRequest({
+        method: 'POST',
+        pathWithQuery: input.path,
+        rawBody,
+    });
     return readJson({
         fetchFn: input.fetchFn,
         url: `${input.baseUrl}${input.path}`,
         init: {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(input.body),
+            headers: {
+                'Content-Type': 'application/json',
+                ...authHeaders,
+            },
+            body: rawBody,
         },
         errorCode: 'large_file_upload_metafs_failed',
         fallbackMessage: `MetaFS request failed for ${input.path}`,
@@ -129,26 +142,40 @@ async function uploadMultipartStorage(input) {
             metaId: input.metaId,
             address: input.address,
         },
+        signer: input.signer,
     });
     const uploadId = normalizeText(initiate?.uploadId);
-    const key = normalizeText(initiate?.key);
-    if (!uploadId || !key) {
+    const uploadKey = normalizeText(initiate?.key) || normalizeText(initiate?.storageKey);
+    if (!uploadId || !uploadKey) {
         throw codedError('large_file_upload_metafs_failed', 'MetaFS multipart initiate did not return uploadId/key.');
     }
+    const cumulativeLimitBytes = Math.min(input.fileSize + METAFS_MULTIPART_EXTRA_BYTES, input.maxFileBytes > 0 ? input.maxFileBytes : Number.POSITIVE_INFINITY);
     const parts = [];
     let partNumber = 1;
+    let uploadedBytes = 0;
     for await (const chunk of (0, node_fs_1.createReadStream)(input.filePath, { highWaterMark: input.chunkSize })) {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (partNumber > exports.METAFS_MULTIPART_MAX_PARTS) {
+            throw codedError('large_file_upload_too_large', `MetaFS multipart upload exceeds the ${exports.METAFS_MULTIPART_MAX_PARTS}-part limit.`);
+        }
+        if (buffer.byteLength > exports.METAFS_MULTIPART_MAX_PART_BYTES) {
+            throw codedError('large_file_upload_too_large', `MetaFS multipart part ${partNumber} exceeds the ${exports.METAFS_MULTIPART_MAX_PART_BYTES}-byte limit.`);
+        }
+        uploadedBytes += buffer.byteLength;
+        if (uploadedBytes > cumulativeLimitBytes) {
+            throw codedError('large_file_upload_too_large', 'MetaFS multipart upload exceeds the cumulative part size limit.');
+        }
         const part = await postMetaFsJson({
             fetchFn: input.fetchFn,
             baseUrl: input.baseUrl,
             path: '/api/v1/files/multipart/upload-part',
             body: {
                 uploadId,
-                key,
+                key: uploadKey,
                 partNumber,
                 content: buffer.toString('base64'),
             },
+            signer: input.signer,
         });
         const etag = normalizeText(part?.etag);
         if (!etag) {
@@ -163,11 +190,12 @@ async function uploadMultipartStorage(input) {
         path: '/api/v1/files/multipart/complete',
         body: {
             uploadId,
-            key,
+            key: uploadKey,
             parts,
         },
+        signer: input.signer,
     });
-    return normalizeText(complete?.key) || key;
+    return normalizeText(complete?.storageKey) || normalizeText(complete?.key) || uploadKey;
 }
 async function fetchMvcFundingUtxos(input) {
     const all = [];
@@ -240,6 +268,7 @@ async function submitChunkedUpload(input) {
             isBroadcast: true,
             storageKey: input.storageKey,
         },
+        signer: input.signer,
     });
     if (uploadResult?.status && uploadResult.status !== 'success') {
         throw codedError('large_file_upload_metafs_failed', normalizeText(uploadResult.message) || `MetaFS chunked upload returned status ${uploadResult.status}.`);
@@ -334,6 +363,13 @@ function createMetaFsLargeUploader(options = {}) {
             if (!address || !metaId || !globalMetaId) {
                 throw codedError('large_file_upload_funding_failed', 'Large file upload requires MVC address, metaId, and globalMetaId.');
             }
+            let metaFsSigner;
+            try {
+                metaFsSigner = await (0, metaFsRequestAuth_1.createMetaFsRequestSigner)({ identity });
+            }
+            catch (error) {
+                throw codedError('large_file_upload_metafs_failed', getErrorMessage(error), error);
+            }
             const config = await readJson({
                 fetchFn,
                 url: `${baseUrl}/api/v1/config`,
@@ -348,7 +384,11 @@ function createMetaFsLargeUploader(options = {}) {
                 throw codedError('large_file_upload_too_large', `File exceeds maximum MetaFS large upload size of ${effectiveMaxBytes} bytes.`);
             }
             const mvcConfig = config?.chains?.mvc ?? {};
-            const chunkSize = readPositiveInteger(mvcConfig.chunkSize, DEFAULT_CHUNK_SIZE_BYTES);
+            const configuredChunkSize = readPositiveInteger(mvcConfig.chunkSize, DEFAULT_CHUNK_SIZE_BYTES);
+            const chunkSize = Math.min(configuredChunkSize, exports.METAFS_MULTIPART_MAX_PART_BYTES);
+            if (Math.ceil(input.bytes / chunkSize) > exports.METAFS_MULTIPART_MAX_PARTS) {
+                throw codedError('large_file_upload_too_large', `MetaFS multipart upload would exceed the ${exports.METAFS_MULTIPART_MAX_PARTS}-part limit.`);
+            }
             const feeRate = readPositiveFeeRate(mvcConfig.feeRate);
             const uploadPath = `/file/${sanitizeFileName(input.fileName)}`;
             const metaFsContentType = buildMetaFsContentType(input.contentType);
@@ -358,9 +398,11 @@ function createMetaFsLargeUploader(options = {}) {
                 filePath: input.filePath,
                 fileName: input.fileName,
                 fileSize: input.bytes,
+                maxFileBytes: effectiveMaxBytes,
                 metaId,
                 address,
                 chunkSize,
+                signer: metaFsSigner,
             });
             const estimate = await postMetaFsJson({
                 fetchFn,
@@ -373,6 +415,7 @@ function createMetaFsLargeUploader(options = {}) {
                     feeRate,
                     storageKey,
                 },
+                signer: metaFsSigner,
             });
             const chunkPreTxFee = readPositiveInteger(estimate?.chunkPreTxFee, 0);
             const indexPreTxFee = readPositiveInteger(estimate?.indexPreTxFee, 0);
@@ -404,6 +447,7 @@ function createMetaFsLargeUploader(options = {}) {
                 contentType: metaFsContentType,
                 feeRate,
                 storageKey,
+                signer: metaFsSigner,
             };
             try {
                 return await (0, spendQueue_1.withWalletSpendQueue)(queueKey, async () => {
