@@ -14,21 +14,22 @@ const {
   __clearPendingMvcUtxosForTests,
   resolveSpendableMvcUtxos,
 } = require('../../dist/core/chain/mvcPendingUtxos.js');
+const { deriveIdentity } = require('../../dist/core/identity/deriveIdentity.js');
+const {
+  buildMetaFsCanonicalRequest,
+  sha256Hex,
+} = require('../../dist/core/files/metaFsRequestAuth.js');
+const { createHash } = require('node:crypto');
+const { mvc } = require('meta-contract');
 
 const ONE_MIB = 1024 * 1024;
 const FIRST_TXID = 'a'.repeat(64);
 const SECOND_TXID = 'b'.repeat(64);
-const DEFAULT_ADDRESS = '1MetaFsLargeUploadFundingAddress';
-const DEFAULT_IDENTITY = {
+const DEFAULT_IDENTITY = await deriveIdentity({
   mnemonic: 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about',
   path: "m/44'/10001'/0'/0/0",
-  publicKey: 'pub',
-  chatPublicKey: 'chat-pub',
-  addresses: { mvc: DEFAULT_ADDRESS },
-  mvcAddress: DEFAULT_ADDRESS,
-  metaId: 'meta-id-alice',
-  globalMetaId: 'global-meta-id-alice',
-};
+});
+const DEFAULT_ADDRESS = DEFAULT_IDENTITY.mvcAddress;
 
 async function tempFile(name, content) {
   const tempDir = await mkdtempTempRoot('metabot-metafs-large-');
@@ -61,6 +62,69 @@ function parseJsonBody(body) {
   return body;
 }
 
+function serializeRawBody(body) {
+  if (body == null) return '';
+  if (typeof body === 'string') return body;
+  if (body instanceof Uint8Array) return Buffer.from(body).toString('utf8');
+  return String(body);
+}
+
+function readHeader(headers, name) {
+  if (!headers || typeof headers !== 'object') return '';
+  const target = name.toLowerCase();
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === target) return String(value ?? '');
+  }
+  return '';
+}
+
+function verifyMetaFsSignedCall(call, identity = DEFAULT_IDENTITY) {
+  const headers = call.headers ?? {};
+  const address = readHeader(headers, 'X-MetaID-Address');
+  const publicKey = readHeader(headers, 'X-MetaID-PublicKey');
+  const timestamp = readHeader(headers, 'X-MetaID-Timestamp');
+  const nonce = readHeader(headers, 'X-MetaID-Nonce');
+  const signatureHex = readHeader(headers, 'X-MetaID-Signature');
+  assert.equal(address, identity.mvcAddress);
+  assert.match(publicKey, /^(?:02|03)[0-9a-fA-F]{64}$|^04[0-9a-fA-F]{128}$/);
+  assert.match(timestamp, /^\d+$/);
+  assert.match(nonce, /^[\x21-\x7e]{8,128}$/);
+  assert.match(signatureHex, /^[0-9a-f]+$/);
+
+  const bodyHashHex = sha256Hex(call.rawBody ?? '');
+  const canonical = buildMetaFsCanonicalRequest({
+    method: call.method,
+    pathWithQuery: `${call.path}${call.search}`,
+    timestamp,
+    nonce,
+    bodyHashHex,
+  });
+  const digest = createHash('sha256').update(canonical, 'utf8').digest();
+  const signature = mvc.crypto.Signature.fromDER(Buffer.from(signatureHex, 'hex'));
+  assert.equal(signature.hasLowS(), true);
+  const publicKeyObject = mvc.PublicKey.fromHex(publicKey);
+  assert.equal(publicKeyObject.toAddress(mvc.Networks.livenet).toString(), address);
+  assert.equal(mvc.crypto.ECDSA.verify(digest, signature, publicKeyObject), true);
+
+  const bodyAddress = call.body && typeof call.body === 'object' ? call.body.address : undefined;
+  if (typeof bodyAddress === 'string') {
+    assert.equal(bodyAddress, address);
+  }
+  const bodyMetaId = call.body && typeof call.body === 'object' ? call.body.metaId : undefined;
+  if (typeof bodyMetaId === 'string') {
+    assert.equal(bodyMetaId.toLowerCase(), sha256Hex(address));
+  }
+  return { address, publicKey, timestamp, nonce, signatureHex, canonical };
+}
+
+function verifyAllSignedCalls(calls, identity = DEFAULT_IDENTITY) {
+  const signedCalls = calls.filter((call) => call.path.startsWith('/api/v1/files/'));
+  const signerHeaders = signedCalls.map((call) => verifyMetaFsSignedCall(call, identity));
+  const nonces = signerHeaders.map((entry) => entry.nonce);
+  assert.equal(new Set(nonces).size, nonces.length, 'each MetaFS request must use a fresh nonce');
+  return signedCalls;
+}
+
 function createFetchHarness(options = {}) {
   const calls = [];
   const config = options.config ?? {
@@ -83,6 +147,8 @@ function createFetchHarness(options = {}) {
     code: 0,
     data: { indexTxId: 'index-tx-1', status: 'success' },
   }])];
+  const initiateData = options.initiateData ?? { uploadId: 'upload-1', key: 'storage/key-1' };
+  const completeData = options.completeData ?? { key: 'storage/key-1' };
 
   const fetchFn = async (url, init = {}) => {
     const urlString = String(url);
@@ -95,6 +161,8 @@ function createFetchHarness(options = {}) {
       path: routePath,
       search: parsed.search,
       method: init.method ?? 'GET',
+      headers: init.headers ?? {},
+      rawBody: serializeRawBody(init.body),
       body,
     });
 
@@ -104,7 +172,7 @@ function createFetchHarness(options = {}) {
     if (routePath === '/api/v1/files/multipart/initiate') {
       return jsonResponse({
         code: 0,
-        data: { uploadId: 'upload-1', key: 'storage/key-1' },
+        data: initiateData,
       });
     }
     if (routePath === '/api/v1/files/multipart/upload-part') {
@@ -116,7 +184,7 @@ function createFetchHarness(options = {}) {
     if (routePath === '/api/v1/files/multipart/complete') {
       return jsonResponse({
         code: 0,
-        data: { key: 'storage/key-1' },
+        data: completeData,
       });
     }
     if (routePath === '/api/v1/files/estimate-chunked-upload') {
@@ -216,6 +284,12 @@ test('createMetaFsLargeUploader performs successful chunked MVC upload in reques
     '/wallet-api/v4/mvc/address/utxo-list',
     '/api/v1/files/chunked-upload',
   ]);
+
+  const signedCalls = verifyAllSignedCalls(calls);
+  assert.equal(signedCalls.length, 7);
+  const configCall = calls.find((call) => call.path === '/api/v1/config');
+  assert.equal(readHeader(configCall.headers, 'X-MetaID-Address'), '');
+  assert.equal(readHeader(configCall.headers, 'X-MetaID-Signature'), '');
 
   const uploadPartBodies = calls
     .filter((call) => call.path === '/api/v1/files/multipart/upload-part')
@@ -552,14 +626,9 @@ test('createMetaFsLargeUploader rejects unsupported chains before network calls'
 // Sponsored (traffic/quota) chunked-upload funding
 // ---------------------------------------------------------------------------
 
-const { mvc } = require('meta-contract');
-const SPONSOR_ADDRESS = '15Lofqw6Kpa6P8WnTYXKvmPyw3UZvvQWrB';
+const SPONSOR_ADDRESS = DEFAULT_ADDRESS;
 const SPONSOR_COMMIT_TXID = 'd'.repeat(64);
-const SPONSOR_IDENTITY = {
-  ...DEFAULT_IDENTITY,
-  addresses: { mvc: SPONSOR_ADDRESS },
-  mvcAddress: SPONSOR_ADDRESS,
-};
+const SPONSOR_IDENTITY = DEFAULT_IDENTITY;
 // Raw Metalet UTXO shape (txid/outIndex/value); fetchMvcFundingUtxos
 // normalizes it before it reaches the sponsor funding helper.
 const SPONSOR_ANCHOR_UTXO = {
@@ -894,5 +963,227 @@ test('createMetaFsLargeUploader does not fall back to the wallet after the spons
 
   // The merge transaction is already broadcast, so the wallet path must not run.
   assert.equal(fundingCalls.length, 0);
+  __clearPendingMvcUtxosForTests();
+});
+
+
+test('createMetaFsLargeUploader binds the completed storageKey to estimate and chunked-upload', async () => {
+  __clearPendingMvcUtxosForTests();
+  const { filePath, buffer } = await tempFile('bound.zip', 'bound-data');
+  const { calls, fetchFn } = createFetchHarness({
+    initiateData: { uploadId: 'upload-1', key: 'initiate-key' },
+    completeData: { key: 'complete-key', storageKey: 'bound-storage-key' },
+  });
+  const { buildFunding } = createFundingHarness();
+  const uploader = createMetaFsLargeUploader({ fetchFn, buildFunding, sleep: async () => {} });
+
+  await uploader.upload({
+    filePath,
+    fileName: 'bound.zip',
+    contentType: 'application/zip',
+    bytes: buffer.length,
+    extension: '.zip',
+    network: 'mvc',
+    signer: fakeSigner(),
+  });
+
+  const partCalls = calls.filter((call) => call.path === '/api/v1/files/multipart/upload-part');
+  assert.ok(partCalls.length > 0);
+  assert.ok(partCalls.every((call) => call.body.key === 'initiate-key'));
+  const estimate = calls.find((call) => call.path === '/api/v1/files/estimate-chunked-upload');
+  const chunkedUpload = calls.find((call) => call.path === '/api/v1/files/chunked-upload');
+  assert.equal(estimate.body.storageKey, 'bound-storage-key');
+  assert.equal(chunkedUpload.body.storageKey, 'bound-storage-key');
+  verifyAllSignedCalls(calls);
+  __clearPendingMvcUtxosForTests();
+});
+
+test('createMetaFsLargeUploader rejects multipart uploads that need more than 1000 parts before initiate', async () => {
+  const { filePath, buffer } = await tempFile('many-parts.bin', Buffer.alloc(1001, 0x61));
+  const { calls, fetchFn } = createFetchHarness({
+    config: {
+      code: 0,
+      data: { chains: { mvc: { maxFileSize: 50 * ONE_MIB, chunkSize: 1, feeRate: 1 } } },
+    },
+  });
+  const { buildFunding } = createFundingHarness();
+  const uploader = createMetaFsLargeUploader({ fetchFn, buildFunding });
+
+  await assert.rejects(
+    () => uploader.upload({
+      filePath,
+      fileName: 'many-parts.bin',
+      contentType: 'application/octet-stream',
+      bytes: buffer.length,
+      extension: '.bin',
+      network: 'mvc',
+      signer: fakeSigner(),
+    }),
+    (error) => {
+      assert.equal(error.code, 'large_file_upload_too_large');
+      assert.match(error.message, /1000-part limit/i);
+      return true;
+    },
+  );
+  assert.deepEqual(calls.map((call) => call.path), ['/api/v1/config']);
+});
+
+test('createMetaFsLargeUploader clamps multipart parts to 10 MiB', async () => {
+  __clearPendingMvcUtxosForTests();
+  const partLimit = 10 * ONE_MIB;
+  const { filePath, buffer } = await tempFile('clamped.bin', Buffer.alloc(partLimit + 1, 0x63));
+  const { calls, fetchFn } = createFetchHarness({
+    config: {
+      code: 0,
+      data: { chains: { mvc: { maxFileSize: 50 * ONE_MIB, chunkSize: 20 * ONE_MIB, feeRate: 1 } } },
+    },
+  });
+  const { buildFunding } = createFundingHarness();
+  const uploader = createMetaFsLargeUploader({ fetchFn, buildFunding, sleep: async () => {} });
+
+  const result = await uploader.upload({
+    filePath,
+    fileName: 'clamped.bin',
+    contentType: 'application/octet-stream',
+    bytes: buffer.length,
+    extension: '.bin',
+    network: 'mvc',
+    signer: fakeSigner(),
+  });
+
+  const partSizes = calls
+    .filter((call) => call.path === '/api/v1/files/multipart/upload-part')
+    .map((call) => Buffer.from(call.body.content, 'base64').byteLength);
+  assert.deepEqual(partSizes, [partLimit, 1]);
+  verifyAllSignedCalls(calls);
+  assert.equal(result.pinId, 'index-tx-1i0');
+  __clearPendingMvcUtxosForTests();
+});
+
+test('createMetaFsLargeUploader enforces the cumulative multipart byte limit', async () => {
+  const { filePath } = await tempFile('grown.bin', Buffer.alloc(ONE_MIB * 2 + 1, 0x64));
+  const { calls, fetchFn } = createFetchHarness({
+    config: {
+      code: 0,
+      data: { chains: { mvc: { maxFileSize: 50 * ONE_MIB, chunkSize: ONE_MIB, feeRate: 1 } } },
+    },
+  });
+  const { buildFunding } = createFundingHarness();
+  const uploader = createMetaFsLargeUploader({ fetchFn, buildFunding, sleep: async () => {} });
+
+  await assert.rejects(
+    () => uploader.upload({
+      filePath,
+      fileName: 'grown.bin',
+      contentType: 'application/octet-stream',
+      bytes: ONE_MIB,
+      extension: '.bin',
+      network: 'mvc',
+      signer: fakeSigner(),
+    }),
+    (error) => {
+      assert.equal(error.code, 'large_file_upload_too_large');
+      assert.match(error.message, /cumulative part size limit/i);
+      return true;
+    },
+  );
+  assert.equal(calls.filter((call) => call.path === '/api/v1/files/multipart/upload-part').length, 2);
+  assert.equal(calls.some((call) => call.path === '/api/v1/files/multipart/complete'), false);
+  verifyAllSignedCalls(calls);
+});
+
+test('createMetaFsLargeUploader surfaces MetaFS auth, throttling, and validation status codes', async () => {
+  for (const [status, message] of [
+    [400, 'storageKey expired'],
+    [401, 'signature mismatch'],
+    [403, 'address mismatch'],
+    [413, 'part too large'],
+    [429, 'rate limit exceeded'],
+  ]) {
+    const { filePath, buffer } = await tempFile(`status-${status}.bin`, 'x');
+    const calls = [];
+    const fetchFn = async (url, init = {}) => {
+      const parsed = new URL(String(url));
+      const routePath = parsed.pathname.replace(/^\/metafile-uploader/u, '');
+      calls.push({
+        url: String(url),
+        path: routePath,
+        search: parsed.search,
+        method: init.method ?? 'GET',
+        headers: init.headers ?? {},
+        rawBody: serializeRawBody(init.body),
+        body: parseJsonBody(init.body),
+      });
+      if (routePath === '/api/v1/config') {
+        return jsonResponse({
+          code: 0,
+          data: { chains: { mvc: { maxFileSize: 50 * ONE_MIB, chunkSize: 1024, feeRate: 1 } } },
+        });
+      }
+      if (routePath === '/api/v1/files/multipart/initiate') {
+        return jsonResponse({ code: status, message }, { status });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+    const uploader = createMetaFsLargeUploader({
+      fetchFn,
+      buildFunding: createFundingHarness().buildFunding,
+    });
+
+    await assert.rejects(
+      () => uploader.upload({
+        filePath,
+        fileName: `status-${status}.bin`,
+        contentType: 'application/octet-stream',
+        bytes: buffer.length,
+        extension: '.bin',
+        network: 'mvc',
+        signer: fakeSigner(),
+      }),
+      (error) => {
+        assert.equal(error.code, 'large_file_upload_metafs_failed');
+        assert.match(error.message, new RegExp(message, 'i'));
+        return true;
+      },
+    );
+    verifyAllSignedCalls(calls);
+  }
+});
+
+
+test('createMetaFsLargeUploader uploads the 50 MiB max as 50 signed 1 MiB parts', async () => {
+  __clearPendingMvcUtxosForTests();
+  const maxBytes = 50 * ONE_MIB;
+  const { filePath, buffer } = await tempFile('max-50m.bin', Buffer.alloc(maxBytes, 0x65));
+  const { calls, fetchFn } = createFetchHarness({
+    config: {
+      code: 0,
+      data: { chains: { mvc: { maxFileSize: maxBytes, chunkSize: ONE_MIB, feeRate: 1 } } },
+    },
+  });
+  const { buildFunding } = createFundingHarness();
+  const uploader = createMetaFsLargeUploader({ fetchFn, buildFunding, sleep: async () => {} });
+
+  const result = await uploader.upload({
+    filePath,
+    fileName: 'max-50m.bin',
+    contentType: 'application/octet-stream',
+    bytes: buffer.length,
+    extension: '.bin',
+    network: 'mvc',
+    signer: fakeSigner(),
+  });
+
+  const partCalls = calls.filter((call) => call.path === '/api/v1/files/multipart/upload-part');
+  assert.equal(partCalls.length, 50);
+  assert.equal(partCalls[0].body.partNumber, 1);
+  assert.equal(partCalls[49].body.partNumber, 50);
+  assert.equal(
+    partCalls.reduce((sum, call) => sum + Buffer.from(call.body.content, 'base64').byteLength, 0),
+    maxBytes,
+  );
+  verifyAllSignedCalls(calls);
+  assert.equal(result.pinId, 'index-tx-1i0');
+  assert.equal(result.bytes, maxBytes);
   __clearPendingMvcUtxosForTests();
 });
