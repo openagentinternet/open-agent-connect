@@ -1,11 +1,11 @@
 {
-  "core": "0.9.9",
-  "cli": "0.9.9",
+  "core": "0.9.10",
+  "cli": "0.9.10",
   "skillpacks": {
-    "codex": "0.9.9",
-    "claude-code": "0.9.9",
-    "openclaw": "0.9.9",
-    "zcode": "0.9.9",
-    "workbuddy": "0.9.9"
+    "codex": "0.9.10",
+    "claude-code": "0.9.10",
+    "openclaw": "0.9.10",
+    "zcode": "0.9.10",
+    "workbuddy": "0.9.10"
   }
 }

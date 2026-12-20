@@ -111,4 +111,4 @@ rating closure end to end.
 - Bundled compatibility copy: `runtime/compatibility.json`
 - Bundled shared installer: `runtime/shared-install.sh`
 - Host pack id: `openclaw`
-- Package version: `0.9.9`
+- Package version: `0.9.10`
