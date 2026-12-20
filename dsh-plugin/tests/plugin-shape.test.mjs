@@ -174,6 +174,85 @@ test('apply registers /oac/api and defers every request to the kernel Connection
   assert.deepEqual(fenced, ['evil.example', 'office.example:443', '127.0.0.1:8787'])
 })
 
+test('apply prefers the 0.2.3+ connection.admit fence and maps every rejection status', async () => {
+  const routes = []
+  const admitted = []
+  let legacyCalls = 0
+  const ctx = {
+    // DSH >= 0.2.3-alpha.1: admit() returns { peer } or { rejection: 401 | 403 | 503 }.
+    connection: {
+      admit(req) {
+        admitted.push(req.headers.host)
+        if (req.headers.host === '127.0.0.1:8787') return { peer: { principal: 'owner' } }
+        if (req.headers.host === 'evil.example') return { rejection: 403 }
+        if (req.headers.host === 'office.example:443') return { rejection: 401 }
+        return { rejection: 503 }
+      },
+      requestRejection() {
+        legacyCalls += 1
+        return undefined
+      },
+    },
+    webServer: {
+      register(route) {
+        routes.push(route)
+        return () => {}
+      },
+    },
+    effect(fn) {
+      fn()
+    },
+  }
+  await plugin.apply(ctx, { skipBootstrap: true })
+  assert.equal(routes.length, 1)
+
+  const forbidden = capture()
+  await routes[0].handler(request('POST', '/oac/api/health', { host: 'evil.example' }), forbidden.res)
+  assert.equal(forbidden.status, 403)
+  assert.equal(JSON.parse(forbidden.body).error.code, 'forbidden')
+
+  const unauthorized = capture()
+  await routes[0].handler(request('GET', '/oac/api/health', { host: 'office.example:443' }), unauthorized.res)
+  assert.equal(unauthorized.status, 401)
+  assert.equal(JSON.parse(unauthorized.body).error.code, 'unauthorized')
+
+  // 0.3.0 adds 503: Host/Origin passed but no authentication provider decided.
+  const unavailable = capture()
+  await routes[0].handler(request('GET', '/oac/api/health', { host: 'pending.example' }), unavailable.res)
+  assert.equal(unavailable.status, 503)
+  assert.equal(JSON.parse(unavailable.body).error.code, 'unavailable')
+
+  const health = capture()
+  await routes[0].handler(request('GET', '/oac/api/health', { host: '127.0.0.1:8787' }), health.res)
+  assert.equal(health.status, 200)
+  assert.equal(JSON.parse(health.body).error, 'bootstrap skipped')
+
+  // admit() is authoritative when present; the legacy method is never consulted.
+  assert.equal(legacyCalls, 0)
+  assert.deepEqual(admitted, ['evil.example', 'office.example:443', 'pending.example', '127.0.0.1:8787'])
+})
+
+test('apply fails closed when the connection handle exposes neither fence method', async () => {
+  const routes = []
+  const ctx = {
+    connection: {},
+    webServer: {
+      register(route) {
+        routes.push(route)
+        return () => {}
+      },
+    },
+    effect(fn) {
+      fn()
+    },
+  }
+  await plugin.apply(ctx, { skipBootstrap: true })
+  const refused = capture()
+  await routes[0].handler(request('GET', '/oac/api/health', { host: '127.0.0.1:8787' }), refused.res)
+  assert.equal(refused.status, 403)
+  assert.equal(JSON.parse(refused.body).error.code, 'forbidden')
+})
+
 test('bootstrapHealth records CLI/daemon/bind failures without throwing', async () => {
   const health = await plugin.bootstrapHealth(
     {},

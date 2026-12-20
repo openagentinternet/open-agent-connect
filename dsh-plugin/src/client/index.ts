@@ -72,6 +72,7 @@ import { qrEn, QR_NS, qrZh, type QuoteReplyLocaleKey } from './locale-quote-repl
 import { metaidEn, METAID_NS, metaidZh, type MetaidFenceLocaleKey } from './locale-metaid.ts'
 import type { SeatSessionSummary } from './preset-seat-store.ts'
 import { BotPresetSeatController } from './preset-seat-store.ts'
+import { modelsCatalogReaderOf, type ModelCatalogReader } from '../model-catalog-logic.ts'
 import { startHeroIdentityMount } from './hero-identity.ts'
 import { ServicesPanel } from './ServicesPanel.tsx'
 import { APPS_CSS, BOTS_CSS, BOTSPAGE_CSS, BROWSER_CSS, CONVTABS_CSS, GROUPTASK_CSS, HERO_CSS, MEMORY_CSS, METAIDFENCE_CSS, NARROWVIEW_CSS, PRESETS_CSS, QUOTEREPLY_CSS, TRACKING_CSS, TRAFFIC_CSS, USER_CSS } from './styles.ts'
@@ -183,6 +184,20 @@ export function apply(ctx: ClientContext): void {
   // The Bots page is an overlay like A2A Chat: the right Sidebar stays
   // mounted, so the Bot Browser opens natively beside the page.
   const botsPagePanel = new BotsPagePanelStore()
+  // DSH 0.2.3-alpha.3 moved the model catalog from `remote.session.modelCatalog`
+  // to `remote.models.catalog` (settings-controller namespace). Resolve it
+  // through its own inject so the pending inject on <= 0.2.2 kernels is the
+  // feature detection and never blocks the other surfaces; the seat then falls
+  // back to the session method there.
+  const modelsCatalog: { current?: ModelCatalogReader } = {}
+  ctx.inject(['remote', 'remote.models'], (scope: ClientContext) => {
+    const reader = modelsCatalogReaderOf(scope.remote)
+    if (reader === undefined) return
+    modelsCatalog.current = reader
+    scope.effect(() => () => {
+      if (modelsCatalog.current === reader) modelsCatalog.current = undefined
+    }, 'oac-dsh: models remote')
+  })
   // DSH 0.2.2+ unified session context menus: right-clicking an `oac-*`
   // session row offers "Edit Bot" — the session's `oac-<slug>` preset maps
   // to the Bot, the Bots page opens, and the editor focuses that profile.
@@ -618,7 +633,11 @@ export function apply(ctx: ClientContext): void {
           ),
         },
         sessions: {
-          modelCatalog: () => remote.session.modelCatalog(),
+          // 0.2.3+ reads the catalog through `remote.models.catalog()`; <= 0.2.2
+          // kernels only expose `remote.session.modelCatalog()`.
+          modelCatalog: () => modelsCatalog.current !== undefined
+            ? modelsCatalog.current()
+            : (remote.session as unknown as { modelCatalog(): ReturnType<ModelCatalogReader> }).modelCatalog(),
           selectModel: (input) => remote.session.selectModel(
             input as Parameters<typeof remote.session.selectModel>[0],
           ),
