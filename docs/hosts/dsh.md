@@ -28,12 +28,16 @@ start the first chat.
 ## Prerequisites
 
 - DeepSeek Harness with a `web` profile (`dsh web` already runs). The plugin
-  supports the 0.1.5, 0.1.6, 0.1.7, 0.2.0, 0.2.1, and 0.2.2 kernel lines
-  (built against 0.2.1-rc.3; 0.2.2-rc.1 verified compatible by an API-surface
-  audit); it does not load on 0.1.0-rc-era kernels.
+  supports the 0.1.5, 0.1.6, 0.1.7, 0.2.0, 0.2.1, 0.2.2, 0.2.3, and 0.3.0
+  kernel lines (built against 0.3.0-rc.4; `engines.dsh >=0.1.5-alpha.1
+  <0.4.0-0`); it does not load on 0.1.0-rc-era kernels. On DSH 0.2.3/0.3.0 use
+  plugin 0.9.10 or newer: earlier builds are refused by the 0.3 compatibility
+  gate, and 0.9.9's `requestRejection` fence throws on 0.2.3-alpha.1+.
 - Node.js `>=20 <25` for the `metabot` CLI. DSH itself may run on another Node —
-  note that DSH 0.2.2 raised its own minimum to Node 24.9, so the DSH host must
-  be upgraded to Node 24.9+ before/with a DSH 0.2.2 install.
+  DSH 0.2.2 raised its minimum to Node 24.9 and DSH 0.3.0 to
+  `^24.22.3 || >=26.13.1`, so upgrade the DSH host Node before/with that DSH
+  install. On a Node 26 host (`>=26.13.1`) the `metabot` CLI still needs
+  Node 20–24: point `OAC_NODE_PATH` at one, or let the setup card find nvm.
   The plugin looks for `OAC_NODE_PATH`, then `process.execPath` when that Node is
   in range, then nvm 20–24. Override the CLI entry with `OAC_METABOT_CLI_PATH`.
 - The OAC runtime (`open-agent-connect`, which provides the `metabot` CLI and

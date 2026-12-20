@@ -115,7 +115,8 @@ export const name = 'oac-dsh'
 /**
  * `agentPresets` and `llm` are required. `webServer` + `connection` are the
  * trust seam: DSH 0.2.1 replaced the 0.1.7 `webRuntime` service with
- * `connection`, and `ctx.connection.requestRejection` applies the kernel
+ * `connection`, and `ctx.connection.admit` (>= 0.2.3-alpha.1) or its
+ * `requestRejection` predecessor (0.2.1/0.2.2) applies the kernel
  * Host/Origin + browser-auth fence to this plugin's Web route.
  * `approval` is required so publish can call the DSH native confirmation dialog.
  * `tools` and `systemPrompt` are required so Bot Browser tools register on the
@@ -493,11 +494,22 @@ function registerApi(
 ): () => void {
   // Kernel Connection fence: Host/Origin checks plus browser authentication,
   // applied to this Web route through the injected `connection` service
-  // (replaces the plugin-local trust-fence copy). A returned status refuses
-  // the request — 403 for a failed Host/Origin check, 401 for a trusted but
-  // unauthenticated caller — while `undefined` admits it.
-  const fence = (req: PluginHttpRequest): 401 | 403 | undefined =>
-    ctx.connection.requestRejection(req)
+  // (replaces the plugin-local trust-fence copy).
+  // DSH 0.2.3-alpha.1 replaced `requestRejection(req)` with `admit(req)`:
+  // `admit` returns the admitted Peer or `{ rejection }` (403 for a failed
+  // Host/Origin check, 401 for a trusted but unauthenticated caller, 503 when
+  // no authentication provider decided). Prefer `admit` and keep
+  // `requestRejection` as the <= 0.2.2 fallback; a handle exposing neither
+  // fails closed (403) instead of admitting the request.
+  const fence = (req: PluginHttpRequest): 401 | 403 | 503 | undefined => {
+    const connection = ctx.connection
+    if (typeof connection.admit === 'function') {
+      const admission = connection.admit(req)
+      return 'rejection' in admission ? admission.rejection : undefined
+    }
+    if (typeof connection.requestRejection === 'function') return connection.requestRejection(req)
+    return 403
+  }
 
   return ctx.webServer.register({
     kind: 'prefix',
@@ -505,12 +517,10 @@ function registerApi(
     handler: async (req: PluginHttpRequest, res: PluginHttpResponse) => {
       const rejection = fence(req)
       if (rejection !== undefined) {
+        const code = rejection === 401 ? 'unauthorized' : rejection === 503 ? 'unavailable' : 'forbidden'
         writeJson(res, rejection, {
           ok: false,
-          error: {
-            code: rejection === 401 ? 'unauthorized' : 'forbidden',
-            message: rejection === 401 ? 'unauthorized' : 'forbidden',
-          },
+          error: { code, message: code },
         })
         return
       }

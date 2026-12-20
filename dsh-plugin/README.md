@@ -8,13 +8,12 @@ dsh plugin --profile web add open-agent-connect-dsh
 
 End-user install, Node `>=20 <25`, first Bot, and first chat: `docs/hosts/dsh.md`.
 
-Host kernel requirement: this plugin is built against the DSH
-**0.2.1-rc.3** client surface and verified compatible with DSH
-**0.2.2-rc.1** (2026-11 tag-level API audit; see below), and runs on the
-**0.1.5**, **0.1.6**, **0.1.7**, **0.2.0**, **0.2.1**, and **0.2.2** kernel lines — most peer ranges are
-`^0.1.5-alpha.1 || ^0.1.6-alpha.1 || ^0.1.7-alpha.1 || ^0.2.0-rc.1`, with the
-wider `^0.1.2-alpha.2 || ^0.1.3-alpha.1` spans kept on the packages the
-preset/persona surface still shares. The same build serves the DSH **desktop
+Host kernel requirement: this plugin (0.9.10+) is built against the DSH
+**0.3.0-rc.4** client surface and runs on the **0.1.5**, **0.1.6**, **0.1.7**,
+**0.2.0**, **0.2.1**, **0.2.2**, **0.2.3**, and **0.3.0** kernel lines
+(`engines.dsh: >=0.1.5-alpha.1 <0.4.0-0`; the peer ranges spell out every line
+for the older peer-based gates). The 0.2.1, 0.2.2, and 0.3.0 contracts are
+verified by the tag-level audits below. The same build serves the DSH **desktop
 app** (Electron): it runs profile `desktop`
 (`~/.dsh/profiles/desktop`) composed from the same web-app bundle, so
 `webServer` and the kernel `connection` service are present, the
@@ -22,6 +21,38 @@ app** (Electron): it runs profile `desktop`
 the browser. Install it from the
 app's plugin manager, or from a shell with `dsh plugin --profile desktop add
 open-agent-connect-dsh`.
+
+**DSH 0.3.0 compatibility (use plugin 0.9.10 or newer).** npm publishes
+`@deepseek-ai/dsh` `latest: 0.3.0-rc.4`. Older plugin builds declare
+`engines.dsh >=0.1.5-alpha.1 <0.3.0-0`, so DSH refuses their install with
+`incompatible-version` (a profile that starts with the bundle listed skips
+or disables it) until an exact-version `dsh plugin allow-version` exemption
+is granted. 0.9.10 widens the range to `<0.4.0-0` and absorbs the three real
+0.2.3/0.3.0 changes:
+
+- **Connection fence (0.2.3-alpha.1).** `ctx.connection.requestRejection(req)`
+  was removed. `/oac/api/*` now calls `ctx.connection.admit(req)`, which
+  returns the admitted Peer or `{ rejection }` — 401/403, plus 503 when no
+  authentication provider decided (mapped to the `unavailable` error code).
+  Kernels that only expose `requestRejection` (0.2.1/0.2.2) keep using it as
+  the fallback, and a handle exposing neither fails closed with 403.
+- **Model catalog (0.2.3-alpha.3).** `remote.session.modelCatalog()` moved to
+  `remote.models.catalog()`. The client resolves the `models` namespace
+  through its own `ctx.inject(['remote', 'remote.models'])` — the pending
+  inject on <= 0.2.2 kernels is the feature detection — and keeps the old
+  session method as the fallback there, so picking a Bot preset chip keeps
+  switching the session to the Bot's stored DSH provider/model on both kernel
+  lines.
+- **React 19 client runtime (0.2.3-alpha.2).** Web and Desktop run React 19;
+  the plugin builds and type-checks against `react@19.3.1` and
+  `@types/react ~19.3.4`, keeps React external, and accepts either host
+  generation in its peer range (`^18.2.0 || ^19.3.1`). `ui-slots` and
+  `ui-primitives` became dynamic plugin packages; the root specifiers stay
+  supported and still compile. DSH 0.3.0-rc.4 requires Node
+  `^24.22.3 || >=26.13.1`.
+- `0.2.3-alpha.1..4` also satisfy the widened range and hit the same
+  `requestRejection` removal, so 0.9.10 is the release to install on every
+  0.2.3/0.3.0 profile.
 
 **Upgrading to DSH 0.2.1.** Use plugin **0.9.6** or newer. DSH 0.2.1 removed
 the `webRuntime` service; npm plugin 0.9.5 still waits for it (`inject`), stays

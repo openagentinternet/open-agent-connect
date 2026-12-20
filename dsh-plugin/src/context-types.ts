@@ -6,7 +6,27 @@
  * this file free of Node.js types so the client half can stay browser-only
  * (the one type-only kernel import below is resolved by the Node half only).
  */
-import type { HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
+import type {
+  ConnectionTrustRequest,
+  HostConnectionHandle as KernelConnectionHandle,
+  PeerAdmission,
+} from '@deepseek-ai/dsh-client-connection'
+
+/**
+ * Kernel Connection handle as this plugin consumes it across DSH versions.
+ *
+ * DSH 0.2.1 introduced `requestRejection(req) -> 401 | 403 | undefined`;
+ * DSH 0.2.3-alpha.1 removed it and added `admit(req) -> { peer } | { rejection }`
+ * (401/403, or 503 when no authentication provider decided). Both stay optional
+ * here so one build compiles and runs against either kernel line: `admit` is
+ * preferred at runtime and `requestRejection` remains the <= 0.2.2 fallback.
+ */
+export interface HostConnectionHandle extends Omit<KernelConnectionHandle, 'admit' | 'requestRejection'> {
+  /** DSH 0.2.3-alpha.1+ admission: the admitted Peer, or a rejection status. */
+  admit?(request: ConnectionTrustRequest): PeerAdmission
+  /** DSH <= 0.2.2 Host/Origin + browser-auth fence (removed in 0.2.3-alpha.1). */
+  requestRejection?(request: ConnectionTrustRequest): 401 | 403 | undefined
+}
 
 /** Request facts route handlers read (structural subset of IncomingMessage). */
 export interface PluginHttpRequest {
@@ -222,9 +242,9 @@ export interface LlmLike {
 export interface HostContext {
   webServer: PluginWebServer
   /**
-   * DSH 0.2.1 Connection service (the 0.1.7 `webRuntime` replacement):
-   * `requestRejection` applies the kernel Host/Origin + browser-auth fence
-   * to another Web route.
+   * DSH Connection service (the 0.1.7 `webRuntime` replacement):
+   * `admit` (>= 0.2.3-alpha.1) or its `requestRejection` predecessor (0.2.1/0.2.2)
+   * applies the kernel Host/Origin + browser-auth fence to another Web route.
    */
   connection: HostConnectionHandle
   logger?: PluginLogger

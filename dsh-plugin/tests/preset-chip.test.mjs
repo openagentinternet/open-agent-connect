@@ -105,6 +105,17 @@ test('blank-session select applies stored DSH model only when advertised', async
   assert.match(store, /composer model picker remains available/)
 })
 
+test('model catalog uses remote.models.catalog on 0.3 kernels behind a feature-detected inject', async () => {
+  const index = await readFile(join(root, 'src/client/index.ts'), 'utf8')
+  assert.match(index, /ctx\.inject\(\['remote', 'remote\.models'\]/, 'pending inject on <= 0.2.2 IS the feature detection')
+  const topLevel = /export const inject = \[([\s\S]*?)\]/.exec(index)
+  assert.ok(topLevel, 'client plugin exports its inject list')
+  assert.doesNotMatch(topLevel[1], /remote\.models/, 'remote.models must stay out of the top-level inject (0.2.2-safe)')
+  assert.match(index, /modelsCatalogReaderOf\(scope\.remote\)/, 'the reader comes from the injected remote')
+  assert.match(index, /modelsCatalog\.current !== undefined/, '0.2.3+ uses the models namespace when present')
+  assert.match(index, /modelCatalog\(\): ReturnType<ModelCatalogReader>/, '<= 0.2.2 keeps the session.modelCatalog fallback')
+})
+
 test('blank sessions default to the Twin Bot preset once', async () => {
   const store = await readFile(join(root, 'src/client/preset-seat-store.ts'), 'utf8')
   assert.match(store, /default to the Twin Bot/)
