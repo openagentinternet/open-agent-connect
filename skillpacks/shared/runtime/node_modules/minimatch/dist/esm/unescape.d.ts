@@ -4,6 +4,8 @@ import type { MinimatchOptions } from './index.js';
  *
  * If the {@link MinimatchOptions.windowsPathsNoEscape} option is used, then
  * square-bracket escapes are removed, but not backslash escapes.
+ * The legacy `allowWindowsEscape: false` option means the same thing,
+ * as it does when matching.
  *
  * For example, it will turn the string `'[*]'` into `*`, but it will not
  * turn `'\\*'` into `'*'`, because `\` is a path separator in
@@ -18,5 +20,5 @@ import type { MinimatchOptions } from './index.js';
  * When `magicalBraces` is not set, escapes of braces (`{` and `}`) will not be
  * unescaped.
  */
-export declare const unescape: (s: string, { windowsPathsNoEscape, magicalBraces, }?: Pick<MinimatchOptions, "windowsPathsNoEscape" | "magicalBraces">) => string;
+export declare const unescape: (s: string, { windowsPathsNoEscape: wpne, allowWindowsEscape, magicalBraces, }?: Pick<MinimatchOptions, 'windowsPathsNoEscape' | 'allowWindowsEscape' | 'magicalBraces'>) => string;
 //# sourceMappingURL=unescape.d.ts.map

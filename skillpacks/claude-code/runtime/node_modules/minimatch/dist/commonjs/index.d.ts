@@ -1,4 +1,6 @@
 import { Matcher, type Form } from '@isaacs/nonrecursive-glob-match';
+import { escape } from './escape.js';
+import { unescape } from './unescape.js';
 export type Platform = 'aix' | 'android' | 'darwin' | 'freebsd' | 'haiku' | 'linux' | 'openbsd' | 'sunos' | 'win32' | 'cygwin' | 'netbsd';
 export interface MinimatchOptions {
     /** do not expand `{x,y}` style braces */
@@ -56,6 +58,9 @@ export interface MinimatchOptions {
     /**
      * A number indicating the level of optimization that should be done
      * to the pattern prior to parsing and using it for matches.
+     * At level 2 or higher, throws RangeError if splitting `**` and `..`
+     * would make more than `braceExpandMax` patterns, or add more than
+     * 1,000,000 path portions.
      */
     optimizationLevel?: number;
     /** operating system platform */
@@ -73,8 +78,23 @@ export interface MinimatchOptions {
     /**
      * max number of `{...}` patterns to expand. Default 100_000.
      *
+     * Expansions over this limit are dropped, with no error. Only the
+     * first `braceExpandMax` expansions are matched, so a path that
+     * only matches a dropped expansion does not match.
+     *
+     * A numeric range matched in one row, such as `file{0..99}`,
+     * counts once toward this limit. Calling `braceExpand()` directly
+     * counts each expanded string separately.
+     *
      * At `optimizationLevel` 2 or higher, this also limits the
-     * patterns made when `**` is followed by `..`.
+     * patterns made when `**` is followed by `..`. Over the limit at
+     * that step, construction throws a RangeError.
+     *
+     * A value much higher than the default can use a lot of memory,
+     * or exceed the limits of the JavaScript engine and throw.
+     *
+     * Must be a finite number. Any other value, such as `null`, `NaN`
+     * or `Infinity`, is the same as `undefined`, and gives the default.
      */
     braceExpandMax?: number;
     /**
@@ -82,21 +102,24 @@ export interface MinimatchOptions {
      *
      * The default of 200 is almost certainly high enough for most purposes,
      * and can handle absurdly excessive patterns.
+     *
+     * Must be a finite number. Any other value, such as `null`, `NaN`
+     * or `Infinity`, is the same as `undefined`, and gives the default.
      */
     maxGlobstarRecursion?: number;
 }
-export declare const minimatch: {
-    (p: string, pattern: string, options?: MinimatchOptions): boolean;
-    sep: Sep;
-    GLOBSTAR: typeof GLOBSTAR;
-    filter: (pattern: string, options?: MinimatchOptions) => (p: string) => boolean;
-    defaults: (def: MinimatchOptions) => typeof minimatch;
-    braceExpand: (pattern: string, options?: MinimatchOptions) => string[];
-    match: (list: string[], pattern: string, options?: MinimatchOptions) => string[];
-    Minimatch: typeof Minimatch;
-    escape: (s: string, { windowsPathsNoEscape, magicalBraces, }?: Pick<MinimatchOptions, "windowsPathsNoEscape" | "magicalBraces">) => string;
-    unescape: (s: string, { windowsPathsNoEscape, magicalBraces, }?: Pick<MinimatchOptions, "windowsPathsNoEscape" | "magicalBraces">) => string;
-};
+export declare function minimatch(p: string, pattern: string, options?: MinimatchOptions): boolean;
+export declare namespace minimatch {
+    export { sep };
+    export { GLOBSTAR };
+    export { filter };
+    export { defaults };
+    export { braceExpand };
+    export { match };
+    export { Minimatch };
+    export { escape };
+    export { unescape };
+}
 export type Sep = '\\' | '/';
 export declare const sep: Sep;
 export declare const GLOBSTAR: unique symbol;
@@ -172,7 +195,6 @@ export declare class Minimatch {
     levelOneOptimize(globParts: string[][]): string[][];
     firstPhasePreProcess(globParts: string[][]): string[][];
     secondPhasePreProcess(globParts: string[][]): string[][];
-    partsMatch(a: string[], b: string[], emptyGSMatch?: boolean): false | string[];
     parseNegate(): void;
     braceExpand(): string[];
     parse(pattern: string): ParseReturn;
