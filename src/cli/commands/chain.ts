@@ -1,5 +1,5 @@
 import { commandFailed, type MetabotCommandResult } from '../../core/contracts/commandResult';
-import { commandMissingFlag, commandUnknownSubcommand, readChainWriteFlag, readFlagValue, readFromFlag, readJsonFile, redactSensitiveArgs } from './helpers';
+import { commandMissingFlag, commandUnknownSubcommand, readChainWriteFlag, readFlagValue, readPublishActor, readJsonFile, redactSensitiveArgs } from './helpers';
 import type { CliRuntimeContext } from '../types';
 
 export async function runChainCommand(args: string[], context: CliRuntimeContext): Promise<MetabotCommandResult<unknown>> {
@@ -11,7 +11,6 @@ export async function runChainCommand(args: string[], context: CliRuntimeContext
   if (!requestFile) {
     return commandMissingFlag('--request-file');
   }
-  const from = readFromFlag(args);
 
   const chainFlag = readChainWriteFlag(args);
   if (chainFlag.error) {
@@ -24,6 +23,8 @@ export async function runChainCommand(args: string[], context: CliRuntimeContext
   }
 
   const request = await readJsonFile(context, requestFile);
+  const { from, error } = readPublishActor(context, args, request);
+  if (error) return error;
   return handler({
     ...request,
     ...(chainFlag.chain ? { network: chainFlag.chain } : {}),

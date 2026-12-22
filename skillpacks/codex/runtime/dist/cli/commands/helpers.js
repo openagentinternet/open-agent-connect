@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.readFlagValue = readFlagValue;
 exports.readFromFlag = readFromFlag;
+exports.readPublishActor = readPublishActor;
 exports.readChainWriteFlag = readChainWriteFlag;
 exports.readFileUploadChainFlag = readFileUploadChainFlag;
 exports.hasFlag = hasFlag;
@@ -26,6 +27,24 @@ function readFromFlag(args, options = {}) {
     return readFlagValue(args, '--from')
         ?? (options.allowSlugAlias ? readFlagValue(args, '--slug') : null)
         ?? undefined;
+}
+// A harness may share the machine Twin with other clients. Resolve this
+// per invocation, before forwarding either an attachment or its parent post.
+function readPublishActor(context, args, request) {
+    const pinned = context.env.OAC_PUBLISH_FROM;
+    const from = readFromFlag(args);
+    if (pinned === undefined)
+        return { from };
+    const actor = pinned.trim();
+    const flags = args.filter(arg => arg === '--from' || arg.startsWith('--from='));
+    if (!actor || actor.startsWith('-') || /\s/.test(actor)) {
+        return { error: (0, commandResult_1.commandFailed)('invalid_publish_actor', 'Set OAC_PUBLISH_FROM to one local Bot slug.') };
+    }
+    if (flags.length > 1 || (flags.length === 1 && from !== actor)
+        || (request && Object.hasOwn(request, 'from') && request.from !== actor)) {
+        return { error: (0, commandResult_1.commandFailed)('publish_actor_conflict', 'The publishing actor must match OAC_PUBLISH_FROM.') };
+    }
+    return { from: actor };
 }
 function readSupportedChainFlag(args, supportedValues, unsupportedSuffix = '') {
     const index = args.indexOf('--chain');

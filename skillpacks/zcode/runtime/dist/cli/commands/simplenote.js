@@ -30,7 +30,6 @@ async function runSimpleNoteCommand(args, context) {
     if (!requestFile) {
         return (0, helpers_1.commandMissingFlag)('--request-file');
     }
-    const from = (0, helpers_1.readFromFlag)(args);
     const chainFlag = (0, helpers_1.readChainWriteFlag)(args);
     if (chainFlag.error) {
         return chainFlag.error;
@@ -40,6 +39,9 @@ async function runSimpleNoteCommand(args, context) {
         return (0, commandResult_1.commandFailed)('not_implemented', 'SimpleNote post handler is not configured.');
     }
     const request = await (0, helpers_1.readJsonFile)(context, requestFile);
+    const { from, error } = (0, helpers_1.readPublishActor)(context, args, request);
+    if (error)
+        return error;
     const requestDir = node_path_1.default.dirname(node_path_1.default.isAbsolute(requestFile) ? requestFile : node_path_1.default.resolve(context.cwd, requestFile));
     const cover = resolveMaybeRelativePath(requestDir, request.cover);
     const attachments = resolveFileList(requestDir, request.attachments);
