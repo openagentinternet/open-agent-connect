@@ -17,11 +17,26 @@ allowBuilds:
 #     0.8.2); dev-only path.
 #   - http-cache-semantics 4.3.0: GHSA-ch52-4w7c-c8xp (<=4.2.0), via
 #     got > cacheable-request; dev-only path.
+#   - @modelcontextprotocol/client 2.3.0: GHSA-6prh-2h8m-c8cw (<2.3.0), via
+#     dsh-mcp-client (exact 2.2.0); dev-only path through dsh-web-app. The
+#     client requires the matching @modelcontextprotocol/core 2.3.0.
+#   - cross-spawn 7.1.2: GHSA-m6qr-m48x-3xhh, GHSA-ghv9-86vm-4v8m (<7.1.0)
+#     and GHSA-w3gc-668g-rf8f (<7.1.1), via @modelcontextprotocol/client
+#     (^7.0.5); dev-only path through dsh-web-app.
+#   - semver 7.8.6: GHSA-rfgr-cjwv-66j6 (<7.8.6), via dsh-app-boot
+#     (^7.8.5); dev-only path through dsh-web-app.
+#   - ws 8.23.4: GHSA-37g9-w4hg-h9qr (<8.23.0), via dsh-api-gateway
+#     (^8.21.3); dev-only path through dsh-web-app.
 overrides:
+  '@modelcontextprotocol/client': 2.3.0
+  '@modelcontextprotocol/core': 2.3.0
+  cross-spawn: 7.1.2
   fast-uri: 3.1.9
   fflate: 0.8.3
   http-cache-semantics: 4.3.0
+  semver: 7.8.6
   undici: 8.12.3
+  ws: 8.23.4
   zod: 4.6.7
 minimumReleaseAgeExclude:
   - '@deepseek-ai/cordis-plugin-group@1.0.4 || 1.0.5'
