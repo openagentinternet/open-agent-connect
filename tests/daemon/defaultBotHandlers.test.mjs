@@ -16,8 +16,12 @@ const {
 const { readBotRoleInfo, writeBotRoleInfo } = require('../../dist/core/bot/botRole.js');
 const { resolveCurrentTwinSlug } = require('../../dist/core/bot/twinRole.js');
 const { listIdentityProfiles, upsertIdentityProfile } = require('../../dist/core/identity/identityProfiles.js');
+const { LlmExecutor } = require('../../dist/core/llm/executor/index.js');
 const { createLlmBindingStore } = require('../../dist/core/llm/llmBindingStore.js');
 const { createLlmRuntimeStore } = require('../../dist/core/llm/llmRuntimeStore.js');
+const { createMemoryPolicyStore } = require('../../dist/core/memory/memoryPolicy.js');
+const { createMemoryStore } = require('../../dist/core/memory/memoryStore.js');
+const { readTranscript } = require('../../dist/core/memory/transcriptStore.js');
 const { createConfigStore } = require('../../dist/core/config/configStore.js');
 const { createFileSecretStore } = require('../../dist/core/secrets/fileSecretStore.js');
 const { createRuntimeStateStore } = require('../../dist/core/state/runtimeStateStore.js');
@@ -4356,6 +4360,96 @@ test('default services listPublishSkills exposes the last chat skill resolution 
   assert.deepEqual(withRecord.data.chatSkillResolution.skipped, ['metabot-missing']);
   assert.match(withRecord.data.chatSkillResolution.warning, /metabot-missing/);
   assert.equal(withRecord.data.chatSkillResolution.checkedAt, '2026-05-06T00:00:00.000Z');
+});
+
+test('default bot exec uses the selected profile binding and persists its local memory turn', async (t) => {
+  const homeDir = await createProfileHome('metabot-bot-exec-', 'active-bot');
+  t.after(() => cleanupProfileHome(homeDir));
+  const systemHomeDir = deriveSystemHome(homeDir);
+  await createLlmRuntimeStore(homeDir).write({
+    version: 1,
+    runtimes: [runtime('gemini', 'global-first'), runtime('codex', 'bound-codex')],
+  });
+  const profile = await createMetabotProfile(systemHomeDir, {
+    name: 'Alice Bot',
+    role: 'Research librarian',
+    primaryProvider: 'codex',
+    fallbackProvider: null,
+  });
+  const paths = resolveMetabotPaths(profile.homeDir);
+  await createMemoryPolicyStore(paths).setOverride({ memoryLlmJudgeEnabled: false, memoryImplicitUpdateEnabled: false });
+  const memory = createMemoryStore(paths);
+  await memory.create({ text: 'My hometown is Kyoto', visibility: 'local_only' });
+  const usage = { 'test-model': { inputTokens: 21, outputTokens: 3 } };
+  const llmExecutor = new LlmExecutor({
+    sessionsRoot: paths.llmExecutorSessionsRoot,
+    transcriptsRoot: paths.llmExecutorTranscriptsRoot,
+    skillsRoot: paths.skillsRoot,
+    systemHomeDir,
+    env: { HOME: systemHomeDir, CODEX_HOME: path.join(systemHomeDir, '.codex') },
+    backends: {
+      codex: () => ({
+        provider: 'codex',
+        execute: async () => ({
+          status: 'completed', output: 'Noted.', providerSessionId: 'thread-1', durationMs: 7, usage,
+        }),
+      }),
+    },
+  });
+  const handlers = createDefaultMetabotDaemonHandlers({
+    homeDir, systemHomeDir, getDaemonRecord: () => null, llmExecutor,
+  });
+  const prompt = 'Remember that I prefer cold brew coffee';
+  const result = await handlers.bot.exec({ slug: profile.slug, prompt, cwd: systemHomeDir, model: 'test-model' });
+
+  assert.equal(result.ok, true, result.message);
+  const { data } = result;
+  assert.equal(data.slug, profile.slug);
+  assert.equal(data.botName, 'Alice Bot');
+  assert.equal(data.runtimeId, 'bound-codex');
+  assert.equal(data.provider, 'codex');
+  assert.equal(data.providerSessionId, 'thread-1');
+  assert.equal(data.status, 'completed');
+  assert.equal(data.output, 'Noted.');
+  assert.equal(data.durationMs, 7);
+  assert.deepEqual(data.usage, usage);
+  assert.equal(data.memoryInjected, true);
+  assert.equal(data.memoryMirrored, true);
+  assert.ok(data.memoryExtracted);
+  const session = await llmExecutor.getSession(data.sessionId);
+  assert.equal(session.metaBotSlug, profile.slug);
+  assert.equal(session.cwd, systemHomeDir);
+  assert.equal(session.model, 'test-model');
+  const context = [session.systemPrompt, session.prompt].join('\n');
+  assert.match(context, /Research librarian/);
+  assert.match(context, /My hometown is Kyoto/);
+  const turns = await readTranscript(paths, data.sessionId);
+  assert.deepEqual(turns.map(({ role, text, channel }) => [role, text, channel]), [
+    ['user', prompt, 'bot-exec'],
+    ['assistant', 'Noted.', 'bot-exec'],
+  ]);
+  const entries = await memory.list({ scopeKind: 'owner', scopeKey: 'owner:self' });
+  const extracted = entries.find((entry) => entry.text === 'I prefer cold brew coffee');
+  assert.equal(extracted?.isExplicit, true);
+  assert.equal(extracted.sources[0].sourceChannel, 'bot-exec');
+  assert.equal(extracted.sources[0].sessionId, data.sessionId);
+});
+
+test('default bot exec refuses a healthy global runtime when the selected profile has no binding', async (t) => {
+  const homeDir = await createProfileHome('metabot-bot-exec-');
+  t.after(() => cleanupProfileHome(homeDir));
+  const systemHomeDir = deriveSystemHome(homeDir);
+  const profile = await createMetabotProfile(systemHomeDir, { name: 'Unbound Bot' });
+  await createLlmRuntimeStore(homeDir).upsertRuntime(runtime('codex', 'global-codex'));
+  const execute = t.mock.fn(async () => { throw new Error('Unexpected unbound execution'); });
+  const handlers = createDefaultMetabotDaemonHandlers({
+    homeDir, systemHomeDir, getDaemonRecord: () => null, llmExecutor: { execute },
+  });
+
+  const result = await handlers.bot.exec({ slug: profile.slug, prompt: 'Say hello' });
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'llm_runtime_unavailable');
+  assert.equal(execute.mock.callCount(), 0);
 });
 
 test('default bot stats and sessions aggregate executor history by MetaBot slug', async (t) => {

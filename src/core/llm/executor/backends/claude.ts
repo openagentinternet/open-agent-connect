@@ -51,7 +51,7 @@ function buildClaudeArgs(request: LlmExecutionRequest): string[] {
   if (request.model) {
     args.push('--model', request.model);
   }
-  if (request.systemPrompt && !request.resumeSessionId) {
+  if (request.systemPrompt && (!request.resumeSessionId || request.resumeSource)) {
     args.push('--append-system-prompt', request.systemPrompt);
   }
   if (request.resumeSessionId) {

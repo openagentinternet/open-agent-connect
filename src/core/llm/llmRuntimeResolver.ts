@@ -17,6 +17,8 @@ export interface ResolveRuntimeInput {
   metaBotSlug?: string;
   explicitRuntimeId?: string;
   excludeRuntimeIds?: string[];
+  /** Only execute on an enabled binding, including when resuming a specific runtime. */
+  requireBinding?: boolean;
 }
 
 export interface ResolveRuntimeResult {
@@ -117,7 +119,7 @@ export function createLlmRuntimeResolver(options: LlmRuntimeResolverOptions): Ll
   return {
     async resolveRuntime(input) {
       const runtimes = await loadRuntimes();
-      if (runtimes.length === 0) return { runtime: null };
+      if (runtimes.length === 0 || (input.requireBinding && !input.metaBotSlug)) return { runtime: null };
 
       const runtimeById = new Map(runtimes.map((r) => [r.id, r]));
       const excludedRuntimeIds = new Set(input.excludeRuntimeIds ?? []);
@@ -133,7 +135,7 @@ export function createLlmRuntimeResolver(options: LlmRuntimeResolverOptions): Ll
       }
 
       // 1. Explicit runtimeId — use it directly.
-      if (input.explicitRuntimeId) {
+      if (input.explicitRuntimeId && !input.requireBinding) {
         const rt = runtimeById.get(input.explicitRuntimeId);
         if (rt && isSelectable(rt)) return { runtime: rt };
       }
@@ -144,14 +146,20 @@ export function createLlmRuntimeResolver(options: LlmRuntimeResolverOptions): Ll
         bindings.sort(compareBindingSelection);
         for (const binding of bindings) {
           const rt = runtimeById.get(binding.llmRuntimeId);
+          if (input.requireBinding) {
+            if (!rt?.binaryPath || rt.authState === 'unauthenticated') continue;
+            if (input.explicitRuntimeId && rt.id !== input.explicitRuntimeId) continue;
+          }
           if (rt && isSelectable(rt)) {
             return { runtime: rt, bindingId: binding.id, bindingRole: binding.role };
           }
+          if (input.requireBinding) continue;
           const providerRuntime = rt ? healthyByProvider.get(rt.provider) : undefined;
           if (providerRuntime) {
             return { runtime: providerRuntime, bindingId: binding.id, bindingRole: binding.role };
           }
         }
+        if (input.requireBinding) return { runtime: null };
 
         // 3. Preferred runtime remains a legacy fallback when no configured binding is usable.
         const preferredId = await getPreferredRuntimeId(input.metaBotSlug);

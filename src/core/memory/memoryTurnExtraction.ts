@@ -7,6 +7,21 @@
 // tolerant parser here are transport-free; the caller injects the completion
 // function (memoryService passes the CLI/daemon-wired transport).
 import type { MemoryGuardLevel } from './memoryExtractor';
+import type { ApplyTurnMemoryUpdatesOptions } from './memoryTypes';
+
+/** Use one completion transport for both stages of turn extraction. */
+export function createTurnMemoryLlmHooks(
+  complete: (system: string, prompt: string) => Promise<string | null>,
+): Pick<ApplyTurnMemoryUpdatesOptions, 'judgeComplete' | 'llmExtract'> {
+  return {
+    judgeComplete: async (system, prompt) => (await complete(system, prompt)) ?? '',
+    llmExtract: async (input) => {
+      const prompts = buildTurnMemoryExtractionPrompts(input);
+      const text = await complete(prompts.system, prompts.user);
+      return text ? parseTurnMemoryExtractionPayload(text) : null;
+    },
+  };
+}
 
 /** One LLM-extracted change: a durable fact to add or an instruction to delete. */
 export interface MemoryTurnExtractionChange {

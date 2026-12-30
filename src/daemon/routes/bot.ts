@@ -74,6 +74,21 @@ export const handleBotRoutes: RouteHandler = async (context) => {
     return true;
   }
 
+  const execMatch = url.pathname.match(/^\/api\/bot\/profiles\/([^/]+)\/exec$/);
+  if (execMatch && req.method === 'POST') {
+    const slug = normalizeSlug(execMatch[1]);
+    const body = await context.readJsonBody();
+    if (typeof body.prompt !== 'string' || !body.prompt.trim()) {
+      context.sendJson(400, commandFailed('missing_prompt', 'A non-empty prompt is required.'));
+      return true;
+    }
+    const result = handlers.bot?.exec
+      ? await handlers.bot.exec({ ...body, prompt: body.prompt, slug })
+      : commandFailed('not_implemented', 'MetaBot execution handler not configured.');
+    context.sendJson(result.ok ? 200 : result.code === 'profile_not_found' ? 404 : 400, result);
+    return true;
+  }
+
   const setupRetryMatch = url.pathname.match(/^\/api\/bot\/profiles\/([^/]+)\/setup\/retry$/);
   if (setupRetryMatch && req.method === 'POST') {
     const slug = normalizeSlug(setupRetryMatch[1]);

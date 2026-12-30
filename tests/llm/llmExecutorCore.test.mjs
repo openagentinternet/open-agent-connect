@@ -2834,7 +2834,7 @@ send({ type: 'step_finish', model: 'cursor-step-model', part: { tokens: { input:
   assert.equal(result.usage['cursor-step-model'].cacheWriteTokens, 6);
 });
 
-test('Codex backend speaks app-server JSON-RPC, filters blocked args, and returns streamed output', async () => {
+async function createFakeCodexBackend() {
   const base = await createTempDir();
   const argsPath = path.join(base, 'args.json');
   const binaryPath = await writeExecutableScript(base, 'fake-codex.js', `#!/usr/bin/env node
@@ -2852,7 +2852,12 @@ rl.on('line', (line) => {
     send({ jsonrpc: '2.0', id: request.id, result: { protocolVersion: 'test' } });
     return;
   }
+  if (request.method === 'thread/resume') {
+    send({ jsonrpc: '2.0', id: request.id, error: { code: -32000, message: 'Missing thread ' + request.params.threadId } });
+    return;
+  }
   if (request.method === 'thread/start') {
+    fs.writeFileSync(process.env.FAKE_CODEX_ARGS_PATH + '.model', JSON.stringify(request.params.model ?? null));
     send({ jsonrpc: '2.0', id: request.id, result: { thread: { id: threadId } } });
     return;
   }
@@ -2868,6 +2873,31 @@ rl.on('line', (line) => {
 `);
 
   const backend = createCodexBackend(binaryPath, { FAKE_CODEX_ARGS_PATH: argsPath });
+  return { base, argsPath, binaryPath, backend };
+}
+
+test('Codex backend fails a verified resume without starting a new thread', async () => {
+  const { base, argsPath, binaryPath, backend } = await createFakeCodexBackend();
+  const result = await backend.execute(
+    {
+      runtimeId: 'llm_codex',
+      runtime: { ...runtime, provider: 'codex', binaryPath },
+      prompt: 'continue',
+      cwd: base,
+      resumeSessionId: 'thread-old',
+      resumeSource: {},
+    },
+    { emit: () => {} },
+    new AbortController().signal,
+  );
+
+  assert.equal(result.status, 'failed');
+  assert.match(result.error, /Missing thread thread-old/);
+  assert.equal(await pathExists(argsPath + '.model'), false, 'thread/start must not be called');
+});
+
+test('Codex backend speaks app-server JSON-RPC, filters blocked args, and returns streamed output', async () => {
+  const { base, argsPath, binaryPath, backend } = await createFakeCodexBackend();
   const events = [];
   const result = await backend.execute(
     {
@@ -2875,6 +2905,7 @@ rl.on('line', (line) => {
       runtime: { ...runtime, provider: 'codex', binaryPath },
       prompt: 'hello codex',
       cwd: base,
+      model: 'test-model',
       systemPrompt: 'Be terse.',
       extraArgs: ['--listen', 'tcp://127.0.0.1:9999', '--experimental-test-flag'],
     },
@@ -2883,6 +2914,7 @@ rl.on('line', (line) => {
   );
 
   const args = JSON.parse(await fs.readFile(argsPath, 'utf8'));
+  assert.equal(JSON.parse(await fs.readFile(argsPath + '.model', 'utf8')), 'test-model');
   assert.deepEqual(args.slice(0, 3), ['app-server', '--listen', 'stdio://']);
   assert.ok(args.includes('--experimental-test-flag'));
   assert.equal(args.includes('tcp://127.0.0.1:9999'), false);
@@ -3115,7 +3147,7 @@ test('Codex backend returns failed session result when spawn emits an error', as
   assert.match(result.error, /ENOENT|spawn/i);
 });
 
-test('Claude backend passes the prompt on stdin stream-json, filters blocked args, and returns streamed output', async () => {
+async function createFakeClaudeBackend() {
   const base = await createTempDir();
   const argsPath = path.join(base, 'args.json');
   const inputPath = path.join(base, 'input.jsonl');
@@ -3153,6 +3185,33 @@ setTimeout(() => process.exit(0), 4_000);
     FAKE_CLAUDE_ARGS_PATH: argsPath,
     FAKE_CLAUDE_INPUT_PATH: inputPath,
   });
+  return { base, argsPath, inputPath, binaryPath, backend };
+}
+
+test('Claude backend sends the current system prompt when resuming a verified session', async () => {
+  const { base, argsPath, binaryPath, backend } = await createFakeClaudeBackend();
+  const result = await backend.execute(
+    {
+      runtimeId: 'llm_claude',
+      runtime: { ...runtime, provider: 'claude-code', binaryPath },
+      prompt: 'continue',
+      cwd: base,
+      systemPrompt: 'Updated memory for this turn.',
+      resumeSessionId: 'claude-session-1',
+      resumeSource: {},
+    },
+    { emit: () => {} },
+    new AbortController().signal,
+  );
+
+  assert.equal(result.status, 'completed');
+  const args = JSON.parse(await fs.readFile(argsPath, 'utf8'));
+  assert.equal(args[args.indexOf('--resume') + 1], 'claude-session-1');
+  assert.equal(args[args.indexOf('--append-system-prompt') + 1], 'Updated memory for this turn.');
+});
+
+test('Claude backend passes the prompt on stdin stream-json, filters blocked args, and returns streamed output', async () => {
+  const { base, argsPath, inputPath, binaryPath, backend } = await createFakeClaudeBackend();
   const events = [];
   const result = await backend.execute(
     {
