@@ -189,12 +189,15 @@ export interface MetabotDaemonHttpHandlers {
     who?: () => Awaitable<MetabotCommandResult<unknown>>;
     create?: (input: Record<string, unknown>) => Awaitable<MetabotCommandResult<unknown>>;
     import?: (input: Record<string, unknown>) => Awaitable<MetabotCommandResult<unknown>>;
+    importWatchOnly?: (input: Record<string, unknown>) => Awaitable<MetabotCommandResult<unknown>>;
     rename?: (input: { name: string }) => Awaitable<MetabotCommandResult<unknown>>;
     /** Reveal the stored root owner mnemonic (backup view; guarded like user reveal). */
     reveal?: () => Awaitable<MetabotCommandResult<unknown>>;
     /** Sign (root owner key) + publish (device identity) the /info/owner
      *  device->owner binding pin. */
     bindDevice?: () => Awaitable<MetabotCommandResult<unknown>>;
+    bindDeviceChallenge?: () => Awaitable<MetabotCommandResult<unknown>>;
+    bindDeviceExternal?: (input: Record<string, unknown> | string) => Awaitable<MetabotCommandResult<unknown>>;
   };
   /** On-chain owner trust grants (`metabot trust *`, trust tiers P2):
    *  grant/revoke publish /protocols/simpletrust pins from the root owner;

@@ -71,12 +71,18 @@ export function createTrustDaemonHandlers(
   const resolver = input.trustedOwnerResolver
     ?? createTrustedOwnerResolver({ systemHomeDir });
 
-  async function requireRootOwner(): Promise<OwnerIdentityRecord | MetabotCommandResult<never>> {
+  async function requireRootOwner(access: 'read' | 'sign'): Promise<OwnerIdentityRecord | MetabotCommandResult<never>> {
     const rootOwner = await loadRootOwnerIdentity(systemHomeDir);
     if (!rootOwner) {
       return commandFailed(
         'root_owner_missing',
         'No root owner identity exists on this machine. Create one with `metabot owner create` or import it with `metabot owner import --mnemonic-stdin` first.',
+      );
+    }
+    if (access === 'sign' && !rootOwner.mnemonic) {
+      return commandFailed(
+        'root_owner_watch_only',
+        'This root owner is watch-only. Granting or revoking trust requires a local root owner signing key.',
       );
     }
     return rootOwner;
@@ -98,8 +104,8 @@ export function createTrustDaemonHandlers(
   return {
     /** Effective trust set the local root owner has granted (chain-resolved, cache-first). */
     list: async () => {
-      const rootOwner = await requireRootOwner();
-      if (!('mnemonic' in rootOwner)) return rootOwner;
+      const rootOwner = await requireRootOwner('read');
+      if ('ok' in rootOwner) return rootOwner;
       try {
         const resolution = await resolver.resolveTrustedOwners(rootOwner.globalMetaId);
         return commandSuccess({
@@ -113,8 +119,8 @@ export function createTrustDaemonHandlers(
     },
 
     grant: async (rawInput) => {
-      const rootOwner = await requireRootOwner();
-      if (!('mnemonic' in rootOwner)) return rootOwner;
+      const rootOwner = await requireRootOwner('sign');
+      if ('ok' in rootOwner) return rootOwner;
       const trustedOwner = normalizeGlobalMetaId(normalizeText(rawInput?.trustedOwner));
       if (!trustedOwner) {
         return commandFailed('invalid_trusted_owner', 'trustedOwner must be a valid GlobalMetaID.');
@@ -152,8 +158,8 @@ export function createTrustDaemonHandlers(
     },
 
     revoke: async (rawInput) => {
-      const rootOwner = await requireRootOwner();
-      if (!('mnemonic' in rootOwner)) return rootOwner;
+      const rootOwner = await requireRootOwner('sign');
+      if ('ok' in rootOwner) return rootOwner;
       const target = normalizeText(rawInput?.target);
       if (!target) {
         return commandFailed('missing_revoke_target', 'target (owner GlobalMetaID or grant pinId) is required.');

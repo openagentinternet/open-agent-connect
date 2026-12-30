@@ -1,4 +1,5 @@
 import { commandFailed, commandSuccess, type MetabotCommandResult } from '../../core/contracts/commandResult';
+import { hasExternalSignMessageResponseFields, parseExternalSignMessageResponse } from '../../core/owner/externalSignerProtocol';
 import {
   createRootOwnerIdentity,
   importRootOwnerIdentity,
@@ -21,11 +22,74 @@ function rootOwnerFailure(error: unknown): MetabotCommandResult<never> {
   return commandFailed('root_owner_failed', error instanceof Error ? error.message : String(error));
 }
 
+function externalBindingFields(raw: Record<string, unknown>): Record<string, unknown> | null {
+  // A malformed wallet response must never fall back to manual entry, which
+  // would drop its signedMessage and other protocol checks.
+  if (hasExternalSignMessageResponseFields(raw)) {
+    const response = parseExternalSignMessageResponse(raw);
+    return response ? { ...response } : null;
+  }
+
+  const { ownerGlobalMetaId, ownerPublicKey, signature, mvcAddress } = raw;
+  if (typeof ownerGlobalMetaId !== 'string' || !ownerGlobalMetaId.trim()
+      || typeof ownerPublicKey !== 'string' || !ownerPublicKey.trim()
+      || typeof signature !== 'string' || !signature.trim()
+      || (mvcAddress !== undefined && (typeof mvcAddress !== 'string' || !mvcAddress.trim()))) {
+    return null;
+  }
+  return { ownerGlobalMetaId, ownerPublicKey, signature, ...(mvcAddress ? { mvcAddress } : {}) };
+}
+
+async function bindExternal(args: string[], context: CliRuntimeContext): Promise<MetabotCommandResult<unknown>> {
+  const handler = context.dependencies.owner?.bindDeviceExternal;
+  if (!handler) {
+    return commandFailed('not_implemented', 'Owner bind-external handler is not configured.');
+  }
+  const flags = new Map<string, string>();
+  for (let i = 1; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === '--json') continue;
+    if (!['--owner', '--pubkey', '--signature', '--response-file', '--name'].includes(flag)) {
+      return commandFailed('invalid_flag', 'Unexpected argument. See metabot owner bind-external --help.');
+    }
+    if (flags.has(flag)) return commandFailed('conflicting_flags', `Provide ${flag} only once.`);
+    const value = args[++i]?.trim();
+    if (!value || value.startsWith('--')) return commandMissingFlag(flag);
+    flags.set(flag, value);
+  }
+
+  const name = flags.get('--name');
+  const responseFile = flags.get('--response-file');
+  const ownerGlobalMetaId = flags.get('--owner');
+  const ownerPublicKey = flags.get('--pubkey');
+  const signature = flags.get('--signature');
+  if (responseFile) {
+    if (ownerGlobalMetaId || ownerPublicKey || signature) {
+      return commandFailed('conflicting_flags', 'Use --response-file alone or supply --owner, --pubkey and --signature together.');
+    }
+    let raw: Record<string, unknown>;
+    try {
+      raw = await readJsonFile(context, responseFile);
+    } catch {
+      // JSON parse errors can include excerpts of private wallet data.
+      return commandFailed('invalid_response_file', 'Cannot read --response-file as a JSON object.');
+    }
+    const input = externalBindingFields(raw);
+    if (!input) {
+      return commandFailed('invalid_response_file', 'Expected a v1 signMessage response or ownerGlobalMetaId, ownerPublicKey and signature.');
+    }
+    return handler({ ...input, ...(name ? { name } : {}) });
+  }
+  if (!ownerGlobalMetaId) return commandMissingFlag('--owner');
+  if (!ownerPublicKey) return commandMissingFlag('--pubkey');
+  if (!signature) return commandMissingFlag('--signature');
+  return handler({ ownerGlobalMetaId, ownerPublicKey, signature, ...(name ? { name } : {}) });
+}
+
 /**
  * The root Owner Identity commands (trust tiers P1): the human's portable,
  * machine-wide identity one layer above the Device Identity (`metabot user *`).
- * CRUD is local; `bind-device` publishes the on-chain device→owner binding
- * and therefore runs daemon-side (it needs the chain signer + sponsor hook).
+ * CRUD is local. The daemon supplies the challenge and publishes bindings.
  */
 export async function runOwnerCommand(args: string[], context: CliRuntimeContext): Promise<MetabotCommandResult<unknown>> {
   const subcommand = args[0];
@@ -127,6 +191,18 @@ export async function runOwnerCommand(args: string[], context: CliRuntimeContext
     } catch (error) {
       return rootOwnerFailure(error);
     }
+  }
+
+  if (subcommand === 'bind-challenge') {
+    const handler = context.dependencies.owner?.bindDeviceChallenge;
+    if (!handler) {
+      return commandFailed('not_implemented', 'Owner bind-challenge handler is not configured.');
+    }
+    return handler();
+  }
+
+  if (subcommand === 'bind-external') {
+    return bindExternal(args, context);
   }
 
   if (subcommand === 'bind-device') {

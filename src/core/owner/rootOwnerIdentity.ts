@@ -4,14 +4,16 @@
 // identity formerly called "owner"): a device binds to its owner by
 // publishing an /info/owner pin FROM the device identity whose payload
 // embeds this record's signature (see ownerBinding.ts / deviceOwnerBinding.ts).
-// Same record shape as the device identity; stored 0600, at most one per
-// machine, and created/imported explicitly — never auto-provisioned.
+// A watch-only root owner stores public data and leaves its mnemonic empty.
+// Stored 0600, at most one per machine, created/imported explicitly.
+import { createHash, randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import * as bip39 from '@scure/bip39';
 import { wordlist } from '@scure/bip39/wordlists/english';
 import { DEFAULT_DERIVATION_PATH, deriveIdentity } from '../identity/deriveIdentity';
 import { resolveMetabotOwnerPaths } from '../state/paths';
+import { resolveOwnerPublicKey } from './ownerBinding';
 import {
   DEFAULT_OWNER_NAME,
   toOwnerIdentityPublic,
@@ -26,7 +28,8 @@ export type RootOwnerIdentityPublic = OwnerIdentityPublic;
 
 export class RootOwnerIdentityError extends Error {
   constructor(
-    readonly code: 'root_owner_exists' | 'root_owner_missing' | 'invalid_mnemonic' | 'invalid_name',
+    readonly code: 'root_owner_exists' | 'root_owner_missing' | 'invalid_mnemonic' | 'invalid_name'
+      | 'invalid_public_key' | 'watch_only_no_mnemonic',
     message: string,
   ) {
     super(message);
@@ -38,7 +41,40 @@ export function resolveRootOwnerIdentityPath(systemHomeDir: string): string {
   return resolveMetabotOwnerPaths(systemHomeDir).rootOwnerIdentityPath;
 }
 
-export const toRootOwnerIdentityPublic = toOwnerIdentityPublic;
+export function toRootOwnerIdentityPublic(record: RootOwnerIdentityRecord): RootOwnerIdentityPublic {
+  return {
+    ...toOwnerIdentityPublic(record),
+    signerMode: record.signerMode ?? (record.mnemonic?.trim() ? 'local-mnemonic' : 'watch-only'),
+    ...(record.bindingSignature ? { bindingSignature: record.bindingSignature } : {}),
+  };
+}
+
+interface WatchOnlyRootOwnerInput {
+  globalMetaId: string;
+  publicKey: string;
+  mvcAddress?: string;
+}
+
+/** Check all supplied public fields before publishing a binding or saving a record. */
+export function validateWatchOnlyRootOwnerIdentity(
+  input: WatchOnlyRootOwnerInput,
+): Pick<RootOwnerIdentityRecord, 'globalMetaId' | 'publicKey' | 'mvcAddress'> {
+  const globalMetaId = (input.globalMetaId ?? '').trim().toLowerCase();
+  const publicKey = (input.publicKey ?? '').trim().toLowerCase();
+  const key = resolveOwnerPublicKey(globalMetaId, publicKey);
+  if (!key) {
+    throw new RootOwnerIdentityError(
+      'invalid_public_key',
+      'A valid secp256k1 public key matching the root owner GlobalMetaID is required.',
+    );
+  }
+  const mvcAddress = key.toAddress('livenet').toString();
+  const suppliedAddress = input.mvcAddress?.trim();
+  if (suppliedAddress && suppliedAddress !== mvcAddress) {
+    throw new RootOwnerIdentityError('invalid_public_key', 'The MVC address does not match the root owner public key.');
+  }
+  return { globalMetaId, publicKey, mvcAddress };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -51,20 +87,34 @@ function readString(record: Record<string, unknown>, key: string): string {
 
 function normalizeRootOwnerIdentityRecord(value: unknown): RootOwnerIdentityRecord | null {
   if (!isRecord(value)) return null;
-  const mnemonic = readString(value, 'mnemonic');
-  const globalMetaId = readString(value, 'globalMetaId');
-  const mvcAddress = readString(value, 'mvcAddress');
-  if (!mnemonic || !globalMetaId || !mvcAddress) return null;
+  const mnemonic = readString(value, 'mnemonic').trim();
+  const watchOnly = value.signerMode === 'watch-only' || !mnemonic;
+  const bindingSignature = readString(value, 'bindingSignature').trim();
+  let identity = {
+    globalMetaId: readString(value, 'globalMetaId'),
+    publicKey: readString(value, 'publicKey'),
+    mvcAddress: readString(value, 'mvcAddress'),
+  };
+  if (watchOnly) {
+    try {
+      identity = validateWatchOnlyRootOwnerIdentity(identity);
+    } catch (error) {
+      if (error instanceof RootOwnerIdentityError) return null;
+      throw error;
+    }
+  } else if (!identity.globalMetaId || !identity.mvcAddress) {
+    return null;
+  }
   return {
     version: 1,
     name: readString(value, 'name') || DEFAULT_OWNER_NAME,
-    mnemonic,
-    path: readString(value, 'path') || DEFAULT_DERIVATION_PATH,
-    publicKey: readString(value, 'publicKey'),
+    mnemonic: watchOnly ? '' : mnemonic,
+    signerMode: watchOnly ? 'watch-only' : 'local-mnemonic',
+    ...(bindingSignature ? { bindingSignature } : {}),
+    path: readString(value, 'path') || (watchOnly ? '' : DEFAULT_DERIVATION_PATH),
+    ...identity,
     chatPublicKey: readString(value, 'chatPublicKey'),
-    mvcAddress,
     metaId: readString(value, 'metaId'),
-    globalMetaId,
     ...(readString(value, 'avatarDataUrl') ? { avatarDataUrl: readString(value, 'avatarDataUrl') } : {}),
     createdAt: readString(value, 'createdAt'),
     updatedAt: readString(value, 'updatedAt'),
@@ -98,14 +148,33 @@ async function applyRootOwnerFileMode(filePath: string): Promise<void> {
   }
 }
 
-async function writeRootOwnerIdentityFile(systemHomeDir: string, record: RootOwnerIdentityRecord): Promise<void> {
+async function writeRootOwnerIdentityFile(
+  systemHomeDir: string, record: RootOwnerIdentityRecord, operation: 'create' | 'rename',
+): Promise<void> {
   const filePath = resolveRootOwnerIdentityPath(systemHomeDir);
   await fs.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.writeFile(filePath, `${JSON.stringify(record, null, 2)}\n`, {
-    encoding: 'utf8',
-    mode: ROOT_OWNER_FILE_MODE,
-  });
-  await applyRootOwnerFileMode(filePath);
+  const tempPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(tempPath, `${JSON.stringify(record, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: ROOT_OWNER_FILE_MODE,
+    });
+    await applyRootOwnerFileMode(tempPath);
+    if (operation === 'rename') {
+      await fs.rename(tempPath, filePath);
+    } else {
+      // Publish the completed record atomically without replacing a concurrent
+      // import (which might contain the only copy of a local mnemonic).
+      await fs.link(tempPath, filePath);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new RootOwnerIdentityError('root_owner_exists', 'A root owner identity already exists on this machine.');
+    }
+    throw error;
+  } finally {
+    await fs.rm(tempPath, { force: true }).catch(() => {});
+  }
 }
 
 function cleanName(name: string): string {
@@ -122,6 +191,7 @@ function persistDerived(
     version: 1,
     name: cleanName(name) || DEFAULT_OWNER_NAME,
     mnemonic: derived.mnemonic,
+    signerMode: 'local-mnemonic',
     path: derived.path,
     publicKey: derived.publicKey,
     chatPublicKey: derived.chatPublicKey,
@@ -144,7 +214,7 @@ export async function createRootOwnerIdentity(
   }
   const derived = await deriveIdentity({});
   const record = persistDerived(systemHomeDir, input.name, derived);
-  await writeRootOwnerIdentityFile(systemHomeDir, record);
+  await writeRootOwnerIdentityFile(systemHomeDir, record, 'create');
   return record;
 }
 
@@ -163,7 +233,35 @@ export async function importRootOwnerIdentity(
   }
   const derived = await deriveIdentity({ mnemonic, path: input.path?.trim() || DEFAULT_DERIVATION_PATH });
   const record = persistDerived(systemHomeDir, input.name, derived);
-  await writeRootOwnerIdentityFile(systemHomeDir, record);
+  await writeRootOwnerIdentityFile(systemHomeDir, record, 'create');
+  return record;
+}
+
+/** Import public data only. The external signer retains all root owner secrets. */
+export async function importWatchOnlyRootOwnerIdentity(
+  systemHomeDir: string,
+  input: WatchOnlyRootOwnerInput & { name?: string; bindingSignature?: string },
+): Promise<RootOwnerIdentityRecord> {
+  if (await rootOwnerExists(systemHomeDir)) {
+    throw new RootOwnerIdentityError('root_owner_exists', 'A root owner identity already exists on this machine.');
+  }
+  const identity = validateWatchOnlyRootOwnerIdentity(input);
+  const bindingSignature = input.bindingSignature?.trim();
+  const now = new Date().toISOString();
+  const record: RootOwnerIdentityRecord = {
+    version: 1,
+    name: cleanName(input.name ?? '') || DEFAULT_OWNER_NAME,
+    mnemonic: '',
+    signerMode: 'watch-only',
+    ...(bindingSignature ? { bindingSignature } : {}),
+    path: '',
+    ...identity,
+    chatPublicKey: '',
+    metaId: createHash('sha256').update(identity.mvcAddress, 'utf8').digest('hex'),
+    createdAt: now,
+    updatedAt: now,
+  };
+  await writeRootOwnerIdentityFile(systemHomeDir, record, 'create');
   return record;
 }
 
@@ -178,7 +276,7 @@ export async function renameRootOwnerIdentity(systemHomeDir: string, name: strin
     throw new RootOwnerIdentityError('invalid_name', 'Name must not be empty.');
   }
   const record: RootOwnerIdentityRecord = { ...current, name: nextName, updatedAt: new Date().toISOString() };
-  await writeRootOwnerIdentityFile(systemHomeDir, record);
+  await writeRootOwnerIdentityFile(systemHomeDir, record, 'rename');
   return record;
 }
 
@@ -187,6 +285,12 @@ export async function revealRootOwnerMnemonic(systemHomeDir: string): Promise<st
   const current = await loadRootOwnerIdentity(systemHomeDir);
   if (!current) {
     throw new RootOwnerIdentityError('root_owner_missing', 'No root owner identity exists on this machine.');
+  }
+  if (current.signerMode === 'watch-only' || !current.mnemonic) {
+    throw new RootOwnerIdentityError(
+      'watch_only_no_mnemonic',
+      'Root owner is watch-only (externally signed) and has no local mnemonic stored on this machine.',
+    );
   }
   return current.mnemonic;
 }

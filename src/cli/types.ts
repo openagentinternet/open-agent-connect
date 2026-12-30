@@ -116,6 +116,8 @@ export interface CliDependencies {
   owner?: {
     /** Sign + publish the device→owner /info/owner binding pin (daemon-backed). */
     bindDevice?: () => Awaitable<MetabotCommandResult<unknown>>;
+    bindDeviceChallenge?: () => Awaitable<MetabotCommandResult<unknown>>;
+    bindDeviceExternal?: (input: Record<string, unknown>) => Awaitable<MetabotCommandResult<unknown>>;
   };
   trust?: {
     /** Resolve the local owner's effective trust set from chain (grants minus revokes). */

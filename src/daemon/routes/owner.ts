@@ -16,9 +16,12 @@ type OwnerVerb = keyof OwnerHandlerGroup;
 const POST_VERBS: Record<string, OwnerVerb> = {
   '/api/owner/create': 'create',
   '/api/owner/import': 'import',
+  '/api/owner/import-watch-only': 'importWatchOnly',
   '/api/owner/rename': 'rename',
   '/api/owner/reveal': 'reveal',
   '/api/owner/bind-device': 'bindDevice',
+  '/api/owner/bind-device/challenge': 'bindDeviceChallenge',
+  '/api/owner/bind-device/external': 'bindDeviceExternal',
 };
 
 function validateInput(verb: OwnerVerb, input: Record<string, unknown>): void | { code: string; message: string } {

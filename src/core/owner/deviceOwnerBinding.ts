@@ -12,14 +12,14 @@
 // identity (device or root owner) signs and pays for its own pins.
 import type { ChainWriteResult } from '../chain/writePin';
 import { IdentityPinPublishError, publishIdentityPin } from './identityChainPublisher';
-import { OWNER_BINDING_PATH, signOwnerBinding } from './ownerBinding';
+import { buildOwnerBindingPayload, OWNER_BINDING_PATH, signOwnerBinding, verifyOwnerBinding } from './ownerBinding';
 import type { OwnerIdentityRecord } from './ownerIdentity';
 import type { RequestMvcGasSubsidyOptions, RequestMvcGasSubsidyResult } from '../subsidy/requestMvcGasSubsidy';
 import type { Signer } from '../signing/signer';
 
 export class DeviceOwnerBindingError extends Error {
   constructor(
-    readonly code: 'invalid_subject' | 'chain_write_failed',
+    readonly code: 'invalid_subject' | 'invalid_signature' | 'watch_only_no_mnemonic' | 'chain_write_failed',
     message: string,
     readonly details?: { subsidyError?: string },
   ) {
@@ -42,6 +42,20 @@ export interface PublishDeviceOwnerBindingResult {
   subsidy: DeviceOwnerBindingSubsidyOutcome;
 }
 
+interface DeviceBindingPublishInput {
+  device: Pick<OwnerIdentityRecord, 'globalMetaId' | 'mvcAddress' | 'mnemonic' | 'path'>;
+  signer: Signer;
+  requestSubsidy?: (options: RequestMvcGasSubsidyOptions) => Promise<RequestMvcGasSubsidyResult>;
+}
+
+function requireDeviceGlobalMetaId(device: DeviceBindingPublishInput['device']): string {
+  const globalMetaId = (device.globalMetaId ?? '').trim();
+  if (!globalMetaId) {
+    throw new DeviceOwnerBindingError('invalid_subject', 'The device identity has no globalMetaId.');
+  }
+  return globalMetaId;
+}
+
 /**
  * Sign the device->owner binding with the ROOT OWNER key and publish the
  * /info/owner pin FROM the device identity via `signer` (the device signer,
@@ -49,19 +63,46 @@ export interface PublishDeviceOwnerBindingResult {
  * inject `requestSubsidy` to enable it (the daemon passes the real service,
  * tests pass a stub).
  */
-export async function publishDeviceOwnerBinding(input: {
-  device: Pick<OwnerIdentityRecord, 'globalMetaId' | 'mvcAddress' | 'mnemonic' | 'path'>;
-  rootOwner: Pick<OwnerIdentityRecord, 'globalMetaId' | 'mnemonic' | 'path'>;
-  signer: Signer;
-  requestSubsidy?: (options: RequestMvcGasSubsidyOptions) => Promise<RequestMvcGasSubsidyResult>;
+export async function publishDeviceOwnerBinding(input: DeviceBindingPublishInput & {
+  rootOwner: Pick<OwnerIdentityRecord, 'globalMetaId' | 'mnemonic' | 'path' | 'signerMode'>;
 }): Promise<PublishDeviceOwnerBindingResult> {
-  const deviceGlobalMetaId = (input.device.globalMetaId ?? '').trim();
-  if (!deviceGlobalMetaId) {
-    throw new DeviceOwnerBindingError('invalid_subject', 'The device identity has no globalMetaId.');
+  const deviceGlobalMetaId = requireDeviceGlobalMetaId(input.device);
+  if (input.rootOwner.signerMode === 'watch-only' || !input.rootOwner.mnemonic?.trim()) {
+    throw new DeviceOwnerBindingError(
+      'watch_only_no_mnemonic',
+      'Root owner is watch-only. Run `metabot owner bind-challenge`, sign the message externally, then use `metabot owner bind-external`.',
+    );
   }
-
   const { payload } = await signOwnerBinding(input.rootOwner, deviceGlobalMetaId);
+  return publishBindingPayload(input, payload);
+}
 
+/** Verify consent for this device offline before requesting a subsidy or writing a pin. */
+export async function publishDeviceOwnerBindingWithExternalSignature(input: DeviceBindingPublishInput & {
+  ownerGlobalMetaId: string;
+  ownerPublicKey: string;
+  signature: string;
+}): Promise<PublishDeviceOwnerBindingResult> {
+  const deviceGlobalMetaId = requireDeviceGlobalMetaId(input.device);
+  const payload = buildOwnerBindingPayload({
+    ownerGlobalMetaId: input.ownerGlobalMetaId,
+    ownerPublicKey: input.ownerPublicKey,
+    botGlobalMetaId: deviceGlobalMetaId,
+    signature: input.signature,
+  });
+  if (!verifyOwnerBinding(payload, deviceGlobalMetaId)) {
+    throw new DeviceOwnerBindingError(
+      'invalid_signature',
+      'The external root owner signature does not verify for this device and owner public key.',
+    );
+  }
+  return publishBindingPayload(input, payload);
+}
+
+async function publishBindingPayload(
+  input: DeviceBindingPublishInput,
+  payload: string,
+): Promise<PublishDeviceOwnerBindingResult> {
   try {
     const { chainWrite, subsidy } = await publishIdentityPin({
       identity: input.device,
