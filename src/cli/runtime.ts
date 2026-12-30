@@ -4366,9 +4366,10 @@ return {
       runOnboarding: async () => requestJson(context, 'POST', '/api/user/onboarding', {}),
     },
     owner: {
-      // bind-device publishes the device→owner /info/owner pin daemon-side
-      // (signer + traffic sponsor hook live there); the CLI only forwards.
+      // The daemon supplies the device challenge and publishes /info/owner.
       bindDevice: async () => requestJson(context, 'POST', '/api/owner/bind-device', {}),
+      bindDeviceChallenge: async () => requestJson(context, 'POST', '/api/owner/bind-device/challenge', {}),
+      bindDeviceExternal: async (input) => requestJson(context, 'POST', '/api/owner/bind-device/external', input),
     },
     trust: {
       // grant/revoke publish /protocols/simpletrust pins daemon-side (owner

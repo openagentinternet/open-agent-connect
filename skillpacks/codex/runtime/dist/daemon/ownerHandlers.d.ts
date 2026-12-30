@@ -1,10 +1,8 @@
 /**
  * Daemon-side root-owner handler group: the /api/owner/* verbs backing the
  * `metabot owner *` CLI surface (trust tiers P1). Thin ports over
- * core/owner/rootOwnerIdentity plus the device->owner binding publish
- * (core/owner/deviceOwnerBinding): the write that needs chain access
- * (`bindDevice`) runs daemon-side where the adapters and the traffic sponsor
- * hook live; the CRUD verbs are local file operations.
+ * core/owner/rootOwnerIdentity and device binding. Both signing modes use
+ * the same device signer, traffic sponsor and trust cache invalidation.
  */
 import { type OwnerIdentityRecord } from '../core/owner/ownerIdentity';
 import type { ChainAdapterRegistry } from '../core/chain/adapters/types';
@@ -21,8 +19,10 @@ export interface OwnerDaemonHandlersInput {
     resolveSponsorWritePin?: ResolveSponsorWritePin;
     /** Test seam: full override of the device signer construction. */
     createSigner?: (identity: OwnerIdentityRecord) => Signer;
-    /** Subsidy seam for `bindDevice`; defaults to the real MVC gas subsidy service. */
+    /** Optional device-wallet subsidy hook shared by both binding modes. */
     requestSubsidy?: (options: RequestMvcGasSubsidyOptions) => Promise<RequestMvcGasSubsidyResult>;
+    /** Drop in-memory peer tiers after the device's trust root changes. */
+    onTrustConfigChanged?: () => void;
     /**
      * Device→owner binding state for the `who` read (trust tiers UI): 'bound'
      * when the device identity's /info/owner pin names the root owner,

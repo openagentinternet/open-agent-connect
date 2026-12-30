@@ -118,6 +118,22 @@ export async function buildOwnerBindingPublishTarget(
   };
 }
 
+/** Validate a compressed or uncompressed owner key against its P2PKH GlobalMetaID. */
+export function resolveOwnerPublicKey(globalMetaId: string, keyHex: string): mvc.PublicKey | null {
+  if (!/^(?:0[23][0-9a-f]{64}|04[0-9a-f]{128})$/i.test(keyHex)) return null;
+  const decoded = decodeGlobalMetaIdPayload(globalMetaId);
+  if (!decoded || decoded.version !== ADDRESS_VERSION_P2PKH) return null;
+  try {
+    const publicKey = mvc.PublicKey.fromString(keyHex);
+    const bytes = publicKey.toBuffer();
+    if (bytes.toString('hex') !== keyHex.toLowerCase()) return null;
+    const pubkeyHash = mvc.crypto.Hash.sha256ripemd160(bytes);
+    return pubkeyHash.equals(decoded.payload) ? publicKey : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Verify an /info/owner payload against the GlobalMetaID of the Bot that
  * published it. Purely offline: no chain queries needed.
@@ -136,26 +152,19 @@ export function verifyOwnerBinding(
 
   try {
     // 1. The declared public key must hash to the owner GlobalMetaID's payload.
-    const ownerDecoded = decodeGlobalMetaIdPayload(payload.owner);
-    if (!ownerDecoded || ownerDecoded.version !== ADDRESS_VERSION_P2PKH) return false;
-    const publicKey = mvc.PublicKey.fromString(payload.ownerPublicKey);
-    const pubkeyHash = mvc.crypto.Hash.sha256ripemd160(publicKey.toBuffer() as Buffer);
-    const ownerHash = Buffer.from(ownerDecoded.payload);
-    if (pubkeyHash.length !== ownerHash.length || !pubkeyHash.equals(ownerHash)) return false;
+    const publicKey = resolveOwnerPublicKey(payload.owner, payload.ownerPublicKey);
+    if (!publicKey) return false;
 
-    // 2. ECDSA-verify the Bitcoin Signed Message signature with that key.
-    // meta-contract's .d.ts misdeclares Message.magicHash as static and ECDSA
-    // as non-constructable; both are instance APIs at runtime (IDBots tests).
-    const signatureBuffer = Buffer.from(payload.signature, 'base64');
-    if (signatureBuffer.length !== 65) return false;
-    const sig = (mvc.crypto.Signature as unknown as { fromCompact(buf: Buffer): unknown }).fromCompact(signatureBuffer);
+    // Allow omitted base64 padding, but reject trailing garbage tolerated by Buffer.from.
+    const signature = payload.signature.length === 87 ? payload.signature + '=' : payload.signature;
+    if (signature.length !== 88) return false;
+    const signatureBuffer = Buffer.from(signature, 'base64');
+    if (signatureBuffer.length !== 65 || signatureBuffer.toString('base64') !== signature) return false;
+
+    // Message.verify also checks the compact recovery header by comparing the
+    // recovered key's address with the one derived from the declared key.
     const message = new mvc.Message(payload.signedMessage);
-    const hashbuf = (message as unknown as { magicHash(): Buffer }).magicHash();
-    const ecdsa = new (mvc.crypto.ECDSA as unknown as {
-      new (opts: { hashbuf: Buffer; sig: unknown; pubkey: unknown }): { verify(): unknown; verified?: boolean };
-    })({ hashbuf, sig, pubkey: publicKey });
-    ecdsa.verify();
-    return ecdsa.verified === true;
+    return message.verify(publicKey.toAddress('livenet'), signature);
   } catch {
     return false;
   }

@@ -15192,6 +15192,7 @@ export function createDefaultMetabotDaemonHandlers(input: {
       systemHomeDir: normalizedSystemHomeDir,
       adapters,
       resolveSponsorWritePin,
+      onTrustConfigChanged: () => peerTrustTierResolver.invalidate(),
       // Binding state for the Settings Root Owner section (P6): one verified
       // hop from the device identity — the chain's first link must name the
       // root owner. Served from the tier resolver's cache.

@@ -14,6 +14,7 @@ const {
 } = require('../../dist/core/owner/ownerBinding.js');
 const {
   publishDeviceOwnerBinding,
+  publishDeviceOwnerBindingWithExternalSignature,
   DeviceOwnerBindingError,
 } = require('../../dist/core/owner/deviceOwnerBinding.js');
 
@@ -166,4 +167,91 @@ test('publishDeviceOwnerBinding rejects a device identity without a globalMetaId
     }),
     (error) => error instanceof DeviceOwnerBindingError && error.code === 'invalid_subject',
   );
+});
+
+test('an externally signed binding uses the same payload and device wallet as local signing', async () => {
+  const home = await mkdtempTempRoot('metabot-device-binding-');
+  const device = await createOwnerIdentity(home, { name: 'Device' });
+  const externalOwner = await createRootOwnerIdentity(await mkdtempTempRoot('metabot-external-owner-'), { name: 'Alice' });
+  const { publicKey, signature, payload } = await signOwnerBinding(externalOwner, device.globalMetaId);
+  const { signer, calls } = fakeSigner({ deviceGlobalMetaId: device.globalMetaId });
+  const subsidies = [];
+  const result = await publishDeviceOwnerBindingWithExternalSignature({
+    device,
+    ownerGlobalMetaId: externalOwner.globalMetaId,
+    ownerPublicKey: publicKey,
+    signature,
+    signer,
+    requestSubsidy: async (options) => {
+      subsidies.push(options);
+      return { success: true };
+    },
+  });
+  assert.deepEqual(subsidies, [{ mvcAddress: device.mvcAddress, mnemonic: device.mnemonic, path: device.path }]);
+  assert.deepEqual(result.subsidy, { requested: true, success: true });
+  assert.equal(result.chainWrite.globalMetaId, device.globalMetaId);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, OWNER_BINDING_PATH);
+  assert.equal(calls[0].payload, payload);
+  assert.equal(result.payload, payload);
+  assert.equal(verifyOwnerBinding(result.payload, device.globalMetaId), true);
+});
+
+test('external consent must match the device, key and owner before subsidy or chain write', async () => {
+  const home = await mkdtempTempRoot('metabot-device-binding-');
+  const device = await createOwnerIdentity(home, { name: 'Device' });
+  const owner = await createRootOwnerIdentity(home, { name: 'Alice' });
+  const { publicKey, signature } = await signOwnerBinding(owner, device.globalMetaId);
+  const { signer, calls } = fakeSigner();
+  let subsidies = 0;
+  const input = {
+    device,
+    ownerGlobalMetaId: owner.globalMetaId,
+    ownerPublicKey: publicKey,
+    signature,
+    signer,
+    requestSubsidy: async () => { subsidies += 1; return { success: true }; },
+  };
+  const badHeader = Buffer.from(signature, 'base64');
+  badHeader[0] = 27 + ((badHeader[0] - 27) ^ 1);
+  const badSignature = Buffer.from(signature, 'base64');
+  badSignature[32] ^= 1;
+  for (const change of [
+    { signature: badHeader.toString('base64') },
+    { signature: badSignature.toString('base64') },
+    { signature: signature + 'junk' },
+    { signature: '' },
+    { device: { ...device, globalMetaId: owner.globalMetaId } },
+    { ownerPublicKey: device.publicKey },
+    { ownerGlobalMetaId: device.globalMetaId },
+  ]) {
+    await assert.rejects(
+      () => publishDeviceOwnerBindingWithExternalSignature({ ...input, ...change }),
+      (error) => error instanceof DeviceOwnerBindingError && error.code === 'invalid_signature',
+    );
+  }
+  await assert.rejects(
+    () => publishDeviceOwnerBindingWithExternalSignature({ ...input, device: { ...device, globalMetaId: '' } }),
+    { code: 'invalid_subject' },
+  );
+  assert.equal(subsidies, 0);
+  assert.equal(calls.length, 0);
+});
+
+test('local binding refuses watch-only owners before signing or requesting a subsidy', async () => {
+  const home = await mkdtempTempRoot('metabot-device-binding-');
+  const device = await createOwnerIdentity(home, { name: 'Device' });
+  const { signer, calls } = fakeSigner();
+  let subsidies = 0;
+  await assert.rejects(
+    () => publishDeviceOwnerBinding({
+      device,
+      rootOwner: { globalMetaId: device.globalMetaId, mnemonic: '', path: '' },
+      signer,
+      requestSubsidy: async () => { subsidies += 1; return { success: true }; },
+    }),
+    { name: 'DeviceOwnerBindingError', code: 'watch_only_no_mnemonic', message: /bind-challenge.*bind-external/ },
+  );
+  assert.equal(subsidies, 0);
+  assert.equal(calls.length, 0);
 });

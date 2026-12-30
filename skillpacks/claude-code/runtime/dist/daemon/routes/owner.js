@@ -13,9 +13,12 @@ const commandResult_1 = require("../../core/contracts/commandResult");
 const POST_VERBS = {
     '/api/owner/create': 'create',
     '/api/owner/import': 'import',
+    '/api/owner/import-watch-only': 'importWatchOnly',
     '/api/owner/rename': 'rename',
     '/api/owner/reveal': 'reveal',
     '/api/owner/bind-device': 'bindDevice',
+    '/api/owner/bind-device/challenge': 'bindDeviceChallenge',
+    '/api/owner/bind-device/external': 'bindDeviceExternal',
 };
 function validateInput(verb, input) {
     const trimmed = (key) => (typeof input[key] === 'string' ? input[key].trim() : '');

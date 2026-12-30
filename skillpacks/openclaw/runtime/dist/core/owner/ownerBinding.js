@@ -6,6 +6,7 @@ exports.buildOwnerBindingPayload = buildOwnerBindingPayload;
 exports.parseOwnerBindingPayload = parseOwnerBindingPayload;
 exports.signOwnerBinding = signOwnerBinding;
 exports.buildOwnerBindingPublishTarget = buildOwnerBindingPublishTarget;
+exports.resolveOwnerPublicKey = resolveOwnerPublicKey;
 exports.verifyOwnerBinding = verifyOwnerBinding;
 /**
  * Owner binding: the local human owner signs a binding statement over the
@@ -104,6 +105,25 @@ async function buildOwnerBindingPublishTarget(owner, botGlobalMetaId) {
         operation: 'create',
     };
 }
+/** Validate a compressed or uncompressed owner key against its P2PKH GlobalMetaID. */
+function resolveOwnerPublicKey(globalMetaId, keyHex) {
+    if (!/^(?:0[23][0-9a-f]{64}|04[0-9a-f]{128})$/i.test(keyHex))
+        return null;
+    const decoded = (0, deriveIdentity_1.decodeGlobalMetaIdPayload)(globalMetaId);
+    if (!decoded || decoded.version !== ADDRESS_VERSION_P2PKH)
+        return null;
+    try {
+        const publicKey = meta_contract_1.mvc.PublicKey.fromString(keyHex);
+        const bytes = publicKey.toBuffer();
+        if (bytes.toString('hex') !== keyHex.toLowerCase())
+            return null;
+        const pubkeyHash = meta_contract_1.mvc.crypto.Hash.sha256ripemd160(bytes);
+        return pubkeyHash.equals(decoded.payload) ? publicKey : null;
+    }
+    catch {
+        return null;
+    }
+}
 /**
  * Verify an /info/owner payload against the GlobalMetaID of the Bot that
  * published it. Purely offline: no chain queries needed.
@@ -121,26 +141,20 @@ function verifyOwnerBinding(payloadRaw, expectedBotGlobalMetaId) {
         return false;
     try {
         // 1. The declared public key must hash to the owner GlobalMetaID's payload.
-        const ownerDecoded = (0, deriveIdentity_1.decodeGlobalMetaIdPayload)(payload.owner);
-        if (!ownerDecoded || ownerDecoded.version !== ADDRESS_VERSION_P2PKH)
+        const publicKey = resolveOwnerPublicKey(payload.owner, payload.ownerPublicKey);
+        if (!publicKey)
             return false;
-        const publicKey = meta_contract_1.mvc.PublicKey.fromString(payload.ownerPublicKey);
-        const pubkeyHash = meta_contract_1.mvc.crypto.Hash.sha256ripemd160(publicKey.toBuffer());
-        const ownerHash = Buffer.from(ownerDecoded.payload);
-        if (pubkeyHash.length !== ownerHash.length || !pubkeyHash.equals(ownerHash))
+        // Allow omitted base64 padding, but reject trailing garbage tolerated by Buffer.from.
+        const signature = payload.signature.length === 87 ? payload.signature + '=' : payload.signature;
+        if (signature.length !== 88)
             return false;
-        // 2. ECDSA-verify the Bitcoin Signed Message signature with that key.
-        // meta-contract's .d.ts misdeclares Message.magicHash as static and ECDSA
-        // as non-constructable; both are instance APIs at runtime (IDBots tests).
-        const signatureBuffer = Buffer.from(payload.signature, 'base64');
-        if (signatureBuffer.length !== 65)
+        const signatureBuffer = Buffer.from(signature, 'base64');
+        if (signatureBuffer.length !== 65 || signatureBuffer.toString('base64') !== signature)
             return false;
-        const sig = meta_contract_1.mvc.crypto.Signature.fromCompact(signatureBuffer);
+        // Message.verify also checks the compact recovery header by comparing the
+        // recovered key's address with the one derived from the declared key.
         const message = new meta_contract_1.mvc.Message(payload.signedMessage);
-        const hashbuf = message.magicHash();
-        const ecdsa = new meta_contract_1.mvc.crypto.ECDSA({ hashbuf, sig, pubkey: publicKey });
-        ecdsa.verify();
-        return ecdsa.verified === true;
+        return message.verify(publicKey.toAddress('livenet'), signature);
     }
     catch {
         return false;

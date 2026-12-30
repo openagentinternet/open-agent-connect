@@ -19,6 +19,10 @@ export interface OwnerIdentityRecord {
   version: 1;
   name: string;
   mnemonic: string;
+  /** Root owners may sign externally. Device identities always sign locally. */
+  signerMode?: 'local-mnemonic' | 'watch-only';
+  /** Public signature over the device binding message, when available. */
+  bindingSignature?: string;
   path: string;
   publicKey: string;
   chatPublicKey: string;
