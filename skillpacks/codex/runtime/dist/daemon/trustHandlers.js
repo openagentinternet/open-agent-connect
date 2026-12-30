@@ -35,10 +35,13 @@ function createTrustDaemonHandlers(input) {
     const systemHomeDir = input.systemHomeDir;
     const resolver = input.trustedOwnerResolver
         ?? (0, trustedOwnerResolver_1.createTrustedOwnerResolver)({ systemHomeDir });
-    async function requireRootOwner() {
+    async function requireRootOwner(access) {
         const rootOwner = await (0, rootOwnerIdentity_1.loadRootOwnerIdentity)(systemHomeDir);
         if (!rootOwner) {
             return (0, commandResult_1.commandFailed)('root_owner_missing', 'No root owner identity exists on this machine. Create one with `metabot owner create` or import it with `metabot owner import --mnemonic-stdin` first.');
+        }
+        if (access === 'sign' && !rootOwner.mnemonic) {
+            return (0, commandResult_1.commandFailed)('root_owner_watch_only', 'This root owner is watch-only. Granting or revoking trust requires a local root owner signing key.');
         }
         return rootOwner;
     }
@@ -57,8 +60,8 @@ function createTrustDaemonHandlers(input) {
     return {
         /** Effective trust set the local root owner has granted (chain-resolved, cache-first). */
         list: async () => {
-            const rootOwner = await requireRootOwner();
-            if (!('mnemonic' in rootOwner))
+            const rootOwner = await requireRootOwner('read');
+            if ('ok' in rootOwner)
                 return rootOwner;
             try {
                 const resolution = await resolver.resolveTrustedOwners(rootOwner.globalMetaId);
@@ -73,8 +76,8 @@ function createTrustDaemonHandlers(input) {
             }
         },
         grant: async (rawInput) => {
-            const rootOwner = await requireRootOwner();
-            if (!('mnemonic' in rootOwner))
+            const rootOwner = await requireRootOwner('sign');
+            if ('ok' in rootOwner)
                 return rootOwner;
             const trustedOwner = (0, deriveIdentity_1.normalizeGlobalMetaId)(normalizeText(rawInput?.trustedOwner));
             if (!trustedOwner) {
@@ -113,8 +116,8 @@ function createTrustDaemonHandlers(input) {
             }
         },
         revoke: async (rawInput) => {
-            const rootOwner = await requireRootOwner();
-            if (!('mnemonic' in rootOwner))
+            const rootOwner = await requireRootOwner('sign');
+            if ('ok' in rootOwner)
                 return rootOwner;
             const target = normalizeText(rawInput?.target);
             if (!target) {

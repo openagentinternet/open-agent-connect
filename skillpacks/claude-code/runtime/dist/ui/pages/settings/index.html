@@ -56,10 +56,29 @@
         font-size: 12px;
         line-height: 1.5;
       }
-      .settings-panel[data-user-section] {
+      .settings-panel[data-user-section],
+      .settings-panel[data-owner-section] {
         flex-direction: column;
         align-items: stretch;
       }
+      [data-owner-live] { display: grid; gap: 12px; min-width: 0; }
+      [data-owner-live] > .btn, .settings-owner-external > .btn { justify-self: start; }
+      [data-owner-live] .btn { white-space: normal; text-align: left; }
+      .settings-owner-mode { color: var(--accent); font-size: 12px; }
+      .settings-owner-external {
+        display: grid;
+        gap: 12px;
+        min-width: 0;
+        padding: 12px 14px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface2);
+        font-size: 12px;
+      }
+      .settings-owner-external legend { padding-inline: 6px; font-weight: 700; }
+      .settings-owner-external textarea { font: 12px/1.5 var(--mono); min-height: 0; }
+      .settings-owner-external [data-owner-external-error]:empty { display: none; }
+      .settings-owner-copy { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
       .settings-user-verbs {
         display: grid;
         gap: 8px;
@@ -422,6 +441,8 @@
         .settings-refresh { justify-self: start; }
         .settings-tabs { width: 100%; }
         .settings-tab { flex: 1; padding-inline: 8px; }
+        .settings-owner-external [data-owner-signed-message] { min-height: 96px; field-sizing: content; }
+        .settings-owner-external [data-owner-sign-uri] { min-height: 96px; }
         .traffic-intro-actions { justify-content: flex-start; }
         .traffic-grid > .traffic-card { min-height: 0; }
         .traffic-card { height: auto; padding: 18px; }

@@ -739,6 +739,7 @@ export function buildSettingsPageDefinition(i18n: LocalUiI18nContext = createI18
     newMnemonic: '',
     newMnemonicVisible: false,
     bindArmed: false,
+    challenge: null,
     revealArmed: false,
     revealedMnemonic: '',
     revealedMnemonicVisible: false,
@@ -789,12 +790,188 @@ export function buildSettingsPageDefinition(i18n: LocalUiI18nContext = createI18
       + '</div>';
   };
 
+  const ownerIdentityRows = (identity) => identityRows(identity) + (identity.signerMode === 'watch-only'
+    ? '<strong class="settings-owner-mode">' + escapeHtml(uiText('settings.owner.watchOnly', 'Watch-only · No local mnemonic')) + '</strong>'
+    : '');
+
+  const externalOwnerButton = () => '<button type="button" class="btn btn-primary btn-sm" data-owner-external'
+    + (ownerState.busy ? ' disabled' : '') + '>' + escapeHtml(uiText('settings.owner.external', 'Metalet / external signing (no mnemonic)')) + '</button>';
+
+  const startExternalBinding = async () => {
+    if (ownerState.busy) return;
+    ownerState.busy = true;
+    ownerState.bindArmed = ownerState.revealArmed = false;
+    ownerState.newMnemonicVisible = ownerState.revealedMnemonicVisible = false;
+    ownerState.message = { kind: '', text: '' };
+    renderOwner();
+    try {
+      const challenge = await ownerPost('/api/owner/bind-device/challenge', {});
+      if (!challenge.deviceGlobalMetaId || !challenge.signedMessage || !challenge.algorithm || !challenge.signUri?.startsWith('metalet://sign?')) {
+        throw new Error(uiText('settings.owner.actionFailed', 'Root owner request failed.'));
+      }
+      ownerState.challenge = challenge;
+    } catch (error) {
+      ownerState.message = { kind: 'error', text: ownerErrorText(error) };
+    } finally {
+      ownerState.busy = false;
+      renderOwner();
+    }
+  };
+
+  const readExternalResponse = (raw, challenge) => {
+    const invalid = new Error(uiText('settings.owner.externalInvalid', 'Paste the signed JSON for this device with ownerGlobalMetaId, ownerPublicKey and signature.'));
+    let value;
+    try { value = JSON.parse(raw); } catch { throw invalid; }
+    const required = ['ownerGlobalMetaId', 'ownerPublicKey', 'signature'];
+    if (!value || !required.every((key) => typeof value[key] === 'string' && value[key].trim())) throw invalid;
+    const envelope = ['v', 'action', 'signedMessage', 'requestId', 'algorithm'].some((key) => key in value);
+    if (envelope && (value.v !== 1 || value.action !== 'signMessage' || value.signedMessage !== challenge.signedMessage)) throw invalid;
+    if (value.algorithm !== undefined && value.algorithm !== challenge.algorithm) throw invalid;
+    // Never forward other clipboard fields, including wallet secrets or save preferences.
+    const response = envelope ? { v: 1, action: 'signMessage', signedMessage: challenge.signedMessage } : {};
+    for (const key of [...required, 'mvcAddress', 'algorithm', 'requestId']) {
+      if (value[key] === undefined) continue;
+      if (typeof value[key] !== 'string' || !value[key].trim()) throw invalid;
+      response[key] = value[key];
+    }
+    return response;
+  };
+
+  const signWithMetalet = async (wallet, message) => {
+    const failed = new Error(uiText('settings.owner.externalWalletFailed', 'Metalet could not sign. Check the wallet connection or paste the signed response.'));
+    const walletCall = async (call) => {
+      try { return await call(); } catch { throw failed; }
+    };
+    if (wallet.connect) {
+      const state = await walletCall(() => wallet.isConnected?.());
+      if (state !== true && !state?.connected && !state?.isConnected) await walletCall(() => wallet.connect());
+    }
+    const ownerPublicKey = await walletCall(() => wallet.getPublicKey());
+    const mvcAddress = await walletCall(() => wallet.getAddress?.());
+    let ownerGlobalMetaId;
+    try { ownerGlobalMetaId = (await wallet.getGlobalMetaid?.())?.mvc?.globalMetaId; } catch {}
+    const response = { ownerPublicKey };
+    if (typeof ownerGlobalMetaId === 'string' && ownerGlobalMetaId) response.ownerGlobalMetaId = ownerGlobalMetaId;
+    if (typeof mvcAddress === 'string' && mvcAddress) response.mvcAddress = mvcAddress;
+    if (typeof ownerPublicKey !== 'string' || !ownerPublicKey || (!response.ownerGlobalMetaId && !response.mvcAddress)) throw failed;
+    if (ownerState.identity?.publicKey && ownerState.identity.publicKey.toLowerCase() !== ownerPublicKey.toLowerCase()) {
+      throw new Error(uiText('settings.owner.externalOwnerMismatch', 'Select the wallet account for the owner shown here.'));
+    }
+    // Metalet's BTC API produces Bitcoin Signed Message signatures. Use it only for the MVC key.
+    const useBtc = typeof wallet.btc?.signMessage === 'function';
+    if (useBtc && wallet.btc.getPublicKey) {
+      const btcPublicKey = await walletCall(() => wallet.btc.getPublicKey());
+      if (typeof btcPublicKey !== 'string' || btcPublicKey.toLowerCase() !== ownerPublicKey.toLowerCase()) {
+        throw new Error(uiText('settings.owner.externalKeyMismatch', 'Select a Metalet account that uses the same public key for BTC and MVC.'));
+      }
+    }
+    const signed = await walletCall(() => useBtc ? wallet.btc.signMessage(message) : wallet.signMessage({ message, encoding: 'base64' }));
+    const signature = typeof signed === 'string' ? signed : signed?.signature;
+    if (typeof signature !== 'string' || !signature) throw failed;
+    if (!/^[A-Za-z0-9+/]{87}=?$/.test(signature)) {
+      throw new Error(uiText('settings.owner.externalSignatureFormat', 'Use a wallet that returns a compact Bitcoin Signed Message signature in Base64.'));
+    }
+    return { ...response, signature };
+  };
+
+  const submitExternalBinding = async (useWallet) => {
+    const challenge = ownerState.challenge;
+    if (!challenge || ownerState.busy) return;
+    const saveWatchOnlyOwner = !ownerState.identity && ownerLive.querySelector('[data-owner-external-save]').checked;
+    const name = saveWatchOnlyOwner ? ownerLive.querySelector('[data-owner-external-name]').value.trim() : '';
+    ownerState.busy = true;
+    ownerLive.querySelector('[data-owner-external-fields]').disabled = true;
+    ownerLive.querySelector('[data-owner-external-error]').textContent = '';
+    try {
+      const response = useWallet
+        ? await signWithMetalet(window.metaidwallet, challenge.signedMessage)
+        : readExternalResponse(ownerLive.querySelector('[data-owner-external-response]').value, challenge);
+      const result = await ownerPost('/api/owner/bind-device/external', { ...response, saveWatchOnlyOwner, ...(name ? { name } : {}) });
+      if (result.identity) ownerState.identity = result.identity;
+      ownerState.deviceBinding = 'unknown';
+      await refreshOwnerStatus();
+      ownerState.challenge = null;
+      ownerState.message = { kind: 'success', text: uiText('settings.owner.bindDone', 'Device bound to your owner on-chain.') };
+    } catch (error) {
+      if (error.code === 'watch_only_save_failed') {
+        ownerState.challenge = null;
+        ownerState.message = { kind: 'error', text: uiText('settings.owner.externalSaveFailed', 'The binding was published. Check the local owner because the watch-only identity could not be saved.') };
+      } else {
+        ownerLive.querySelector('[data-owner-external-error]').textContent = ownerErrorText(error);
+      }
+    } finally {
+      ownerState.busy = false;
+      if (ownerState.challenge) ownerLive.querySelector('[data-owner-external-fields]').disabled = false;
+      else renderOwner();
+    }
+  };
+
+  const renderExternalBinding = () => {
+    const challenge = ownerState.challenge;
+    const wallet = window.metaidwallet;
+    const canSign = typeof wallet?.btc?.signMessage === 'function' || typeof wallet?.signMessage === 'function';
+    // Keep the draft and the local save choice across a live language switch.
+    const previousSave = ownerLive.querySelector('[data-owner-external-save]');
+    const previousName = ownerLive.querySelector('[data-owner-external-name]');
+    const previousResponse = ownerLive.querySelector('[data-owner-external-response]');
+    const copyRow = (key, label, value) => '<div class="settings-owner-copy">'
+      + '<label class="field"><span>' + escapeHtml(label) + '</span>'
+      + '<textarea class="mono" rows="2" spellcheck="false" readonly data-owner-' + key + '>' + escapeHtml(value) + '</textarea></label>'
+      + '<button class="btn btn-sm" type="button" data-owner-copy-' + key + '>' + escapeHtml(uiText('settings.owner.copy', 'Copy')) + '</button></div>';
+    ownerLive.innerHTML = '<fieldset class="settings-owner-external" data-owner-external-fields' + (ownerState.busy ? ' disabled' : '') + '>'
+      + '<legend>' + escapeHtml(uiText('settings.owner.external', 'Metalet / external signing (no mnemonic)')) + '</legend>'
+      + '<p>' + escapeHtml(uiText('settings.owner.externalInstructions', 'Check the device ID in the message. Sign it with your owner wallet or open the link in Metalet. Never paste a mnemonic or private key.')) + '</p>'
+      + copyRow('signed-message', uiText('settings.owner.externalMessage', 'Message to sign'), challenge.signedMessage)
+      + copyRow('sign-uri', uiText('settings.owner.externalUri', 'Metalet signing link'), challenge.signUri)
+      + (ownerState.identity ? ownerIdentityRows(ownerState.identity)
+        : '<label><input type="checkbox" data-owner-external-save checked /> ' + escapeHtml(uiText('settings.owner.externalSave', 'Save the public owner identity on this device (watch-only)')) + '</label>'
+          + '<label class="field"><span>' + escapeHtml(uiText('settings.owner.externalName', 'Owner name (optional)')) + '</span><input type="text" data-owner-external-name /></label>')
+      + '<p class="status-msg">' + escapeHtml(uiText('settings.owner.externalFee', 'Binding publishes an /info/owner pin from this device. A network fee applies.')) + '</p>'
+      + (canSign ? '<button class="btn btn-primary btn-sm" type="button" data-owner-external-sign>' + escapeHtml(uiText('settings.owner.externalSign', 'Sign and bind with the Metalet extension')) + '</button>' : '')
+      + '<label class="field"><span>' + escapeHtml(uiText('settings.owner.externalResponse', 'Signed response (JSON)')) + '</span>'
+      + '<textarea rows="4" spellcheck="false" autocomplete="off" data-owner-external-response placeholder="{&quot;ownerGlobalMetaId&quot;:&quot;…&quot;,&quot;ownerPublicKey&quot;:&quot;…&quot;,&quot;signature&quot;:&quot;…&quot;}"></textarea></label>'
+      + '<div class="settings-user-main-actions">'
+      + '<button class="btn btn-sm" type="button" data-owner-external-submit>' + escapeHtml(uiText('settings.owner.externalSubmit', 'Bind with signed response')) + '</button>'
+      + '<button class="btn btn-sm" type="button" data-owner-external-cancel>' + escapeHtml(uiText('settings.owner.cancel', 'Cancel')) + '</button></div>'
+      + '<p class="status-msg error" role="alert" data-owner-external-error></p></fieldset>';
+    const bindCopy = (key, value) => {
+      const button = ownerLive.querySelector('[data-owner-copy-' + key + ']');
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(value);
+          button.textContent = uiText('settings.owner.copied', 'Copied');
+        } catch {
+          ownerLive.querySelector('[data-owner-' + key + ']').select();
+          button.textContent = uiText('settings.owner.copyManually', 'Select and copy manually');
+        }
+      });
+    };
+    bindCopy('signed-message', challenge.signedMessage);
+    bindCopy('sign-uri', challenge.signUri);
+    if (!ownerState.identity) {
+      const save = ownerLive.querySelector('[data-owner-external-save]');
+      const name = ownerLive.querySelector('[data-owner-external-name]');
+      save.checked = previousSave?.checked !== false;
+      name.value = previousName?.value || '';
+      name.disabled = !save.checked;
+      save.addEventListener('change', () => { name.disabled = !save.checked; });
+    }
+    ownerLive.querySelector('[data-owner-external-response]').value = previousResponse?.value || '';
+    if (canSign) ownerLive.querySelector('[data-owner-external-sign]').addEventListener('click', () => submitExternalBinding(true));
+    ownerLive.querySelector('[data-owner-external-submit]').addEventListener('click', () => submitExternalBinding(false));
+    ownerLive.querySelector('[data-owner-external-cancel]').addEventListener('click', () => {
+      ownerState.challenge = null;
+      renderOwner();
+    });
+  };
+
   const renderOwner = () => {
     if (!ownerLive) return;
     if (ownerState.loading) {
       ownerLive.innerHTML = '<p class="field-hint">' + escapeHtml(uiText('settings.owner.status.loading', 'Loading the root owner identity...')) + '</p>';
       return;
     }
+    if (ownerState.challenge) return renderExternalBinding();
     const message = ownerState.message.text
       ? '<p class="status-msg' + (ownerState.message.kind ? ' ' + ownerState.message.kind : '') + '" data-owner-message>' + escapeHtml(ownerState.message.text) + '</p>'
       : '';
@@ -802,7 +979,8 @@ export function buildSettingsPageDefinition(i18n: LocalUiI18nContext = createI18
       const busy = ownerState.busy === true;
       ownerLive.innerHTML = message
         + '<div class="settings-user-empty"><strong>' + escapeHtml(uiText('settings.owner.emptyTitle', 'No root owner identity on this machine yet')) + '</strong>'
-        + '<p>' + escapeHtml(uiText('settings.owner.emptyBody', 'Create or import the Owner Identity — the human identity that follows you across devices. One per machine.')) + '</p></div>'
+        + '<p>' + escapeHtml(uiText('settings.owner.emptyBody', 'Bind with your wallet, create an owner identity, or import an existing one. Each device has one owner.')) + '</p></div>'
+        + externalOwnerButton()
         + ownerMnemonicBanner()
         + '<form class="settings-user-create" data-owner-create-form>'
         + '<label class="field"><span>' + escapeHtml(uiText('settings.owner.fieldName', 'Display name')) + '</span>'
@@ -817,6 +995,7 @@ export function buildSettingsPageDefinition(i18n: LocalUiI18nContext = createI18
         + '<input type="text" data-owner-import-path placeholder="m/44\\'/10001\\'/0\\'/0/0" /></label>'
         + '<button class="btn btn-sm" type="submit" data-owner-import-submit' + (busy ? ' disabled' : '') + '>' + escapeHtml(busy ? uiText('settings.owner.importing', 'Importing...') : uiText('settings.owner.import', 'Import owner identity')) + '</button>'
         + '</div></form>';
+      ownerLive.querySelector('[data-owner-external]').addEventListener('click', startExternalBinding);
       ownerLive.querySelector('[data-owner-create-form]').addEventListener('submit', createOwnerIdentity);
       ownerLive.querySelector('[data-owner-import-form]').addEventListener('submit', importOwnerIdentity);
       bindOwnerMnemonicToggle();
@@ -830,6 +1009,12 @@ export function buildSettingsPageDefinition(i18n: LocalUiI18nContext = createI18
       : ownerState.deviceBinding === 'unbound'
         ? '<p class="status-msg warning">' + escapeHtml(uiText('settings.owner.unbound', 'This device is NOT bound to your owner yet — group tasks and trust tiers across devices stay disabled until you bind.')) + '</p>'
         : '';
+    const externalButton = ownerState.deviceBinding === 'bound' ? '' : externalOwnerButton();
+    if (identity.signerMode === 'watch-only') {
+      ownerLive.innerHTML = message + ownerIdentityRows(identity) + binding + externalButton;
+      if (externalButton) ownerLive.querySelector('[data-owner-external]').addEventListener('click', startExternalBinding);
+      return;
+    }
     const bindBlock = ownerState.deviceBinding === 'bound'
       ? ''
       : ownerState.bindArmed
@@ -851,13 +1036,14 @@ export function buildSettingsPageDefinition(i18n: LocalUiI18nContext = createI18
       + '<div class="settings-user-controls">'
       + '<div class="settings-user-action-group">'
       + '<span class="settings-user-actions-label">' + escapeHtml(uiText('settings.user.actions', 'Identity actions')) + '</span>'
-      + '<div class="settings-user-main-actions">' + bindBlock + revealBlock + '</div>'
+      + '<div class="settings-user-main-actions">' + bindBlock + externalButton + revealBlock + '</div>'
       + '</div>'
       + '</div>'
       + revealed
       + ownerMnemonicBanner();
 
     if (bindBlock) {
+      ownerLive.querySelector('[data-owner-external]').addEventListener('click', startExternalBinding);
       if (ownerState.bindArmed) {
         ownerLive.querySelector('[data-owner-bind-confirm]').addEventListener('click', bindDeviceToOwner);
       } else {
@@ -898,6 +1084,8 @@ export function buildSettingsPageDefinition(i18n: LocalUiI18nContext = createI18
   };
 
   const loadOwner = async () => {
+    if (ownerState.busy) return;
+    ownerState.challenge = null;
     ownerState.loading = true;
     renderOwner();
     try {

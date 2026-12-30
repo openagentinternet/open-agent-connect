@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.runOwnerCommand = runOwnerCommand;
 const commandResult_1 = require("../../core/contracts/commandResult");
+const externalSignerProtocol_1 = require("../../core/owner/externalSignerProtocol");
 const rootOwnerIdentity_1 = require("../../core/owner/rootOwnerIdentity");
 const homeSelection_1 = require("../../core/state/homeSelection");
 const helpers_1 = require("./helpers");
@@ -11,11 +12,77 @@ function rootOwnerFailure(error) {
     }
     return (0, commandResult_1.commandFailed)('root_owner_failed', error instanceof Error ? error.message : String(error));
 }
+function externalBindingFields(raw) {
+    // A malformed wallet response must never fall back to manual entry, which
+    // would drop its signedMessage and other protocol checks.
+    if ((0, externalSignerProtocol_1.hasExternalSignMessageResponseFields)(raw)) {
+        const response = (0, externalSignerProtocol_1.parseExternalSignMessageResponse)(raw);
+        return response ? { ...response } : null;
+    }
+    const { ownerGlobalMetaId, ownerPublicKey, signature, mvcAddress } = raw;
+    if (typeof ownerGlobalMetaId !== 'string' || !ownerGlobalMetaId.trim()
+        || typeof ownerPublicKey !== 'string' || !ownerPublicKey.trim()
+        || typeof signature !== 'string' || !signature.trim()
+        || (mvcAddress !== undefined && (typeof mvcAddress !== 'string' || !mvcAddress.trim()))) {
+        return null;
+    }
+    return { ownerGlobalMetaId, ownerPublicKey, signature, ...(mvcAddress ? { mvcAddress } : {}) };
+}
+async function bindExternal(args, context) {
+    const handler = context.dependencies.owner?.bindDeviceExternal;
+    if (!handler) {
+        return (0, commandResult_1.commandFailed)('not_implemented', 'Owner bind-external handler is not configured.');
+    }
+    const flags = new Map();
+    for (let i = 1; i < args.length; i++) {
+        const flag = args[i];
+        if (flag === '--json')
+            continue;
+        if (!['--owner', '--pubkey', '--signature', '--response-file', '--name'].includes(flag)) {
+            return (0, commandResult_1.commandFailed)('invalid_flag', 'Unexpected argument. See metabot owner bind-external --help.');
+        }
+        if (flags.has(flag))
+            return (0, commandResult_1.commandFailed)('conflicting_flags', `Provide ${flag} only once.`);
+        const value = args[++i]?.trim();
+        if (!value || value.startsWith('--'))
+            return (0, helpers_1.commandMissingFlag)(flag);
+        flags.set(flag, value);
+    }
+    const name = flags.get('--name');
+    const responseFile = flags.get('--response-file');
+    const ownerGlobalMetaId = flags.get('--owner');
+    const ownerPublicKey = flags.get('--pubkey');
+    const signature = flags.get('--signature');
+    if (responseFile) {
+        if (ownerGlobalMetaId || ownerPublicKey || signature) {
+            return (0, commandResult_1.commandFailed)('conflicting_flags', 'Use --response-file alone or supply --owner, --pubkey and --signature together.');
+        }
+        let raw;
+        try {
+            raw = await (0, helpers_1.readJsonFile)(context, responseFile);
+        }
+        catch {
+            // JSON parse errors can include excerpts of private wallet data.
+            return (0, commandResult_1.commandFailed)('invalid_response_file', 'Cannot read --response-file as a JSON object.');
+        }
+        const input = externalBindingFields(raw);
+        if (!input) {
+            return (0, commandResult_1.commandFailed)('invalid_response_file', 'Expected a v1 signMessage response or ownerGlobalMetaId, ownerPublicKey and signature.');
+        }
+        return handler({ ...input, ...(name ? { name } : {}) });
+    }
+    if (!ownerGlobalMetaId)
+        return (0, helpers_1.commandMissingFlag)('--owner');
+    if (!ownerPublicKey)
+        return (0, helpers_1.commandMissingFlag)('--pubkey');
+    if (!signature)
+        return (0, helpers_1.commandMissingFlag)('--signature');
+    return handler({ ownerGlobalMetaId, ownerPublicKey, signature, ...(name ? { name } : {}) });
+}
 /**
  * The root Owner Identity commands (trust tiers P1): the human's portable,
  * machine-wide identity one layer above the Device Identity (`metabot user *`).
- * CRUD is local; `bind-device` publishes the on-chain device→owner binding
- * and therefore runs daemon-side (it needs the chain signer + sponsor hook).
+ * CRUD is local. The daemon supplies the challenge and publishes bindings.
  */
 async function runOwnerCommand(args, context) {
     const subcommand = args[0];
@@ -117,6 +184,16 @@ async function runOwnerCommand(args, context) {
         catch (error) {
             return rootOwnerFailure(error);
         }
+    }
+    if (subcommand === 'bind-challenge') {
+        const handler = context.dependencies.owner?.bindDeviceChallenge;
+        if (!handler) {
+            return (0, commandResult_1.commandFailed)('not_implemented', 'Owner bind-challenge handler is not configured.');
+        }
+        return handler();
+    }
+    if (subcommand === 'bind-external') {
+        return bindExternal(args, context);
     }
     if (subcommand === 'bind-device') {
         // Sign (root owner key) + publish (device identity) the /info/owner
