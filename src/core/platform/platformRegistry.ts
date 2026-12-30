@@ -15,6 +15,7 @@ export type PlatformId =
   | 'codebuddy'
   | 'zcode'
   | 'workbuddy'
+  | 'antigravity'
   | 'dsh'
   | 'grok-bot';
 
@@ -33,7 +34,8 @@ export type PlatformExecutorKind =
   | 'acp-kiro'
   | 'acp-opencode'
   | 'codebuddy-stream-json'
-  | 'zcode-json';
+  | 'zcode-json'
+  | 'antigravity-stream-json';
 
 export interface PlatformDefinition {
   id: PlatformId;
@@ -589,6 +591,30 @@ export const PLATFORM_DEFINITIONS: PlatformDefinition[] = [
       backendFactoryExport: 'codeBuddyBackendFactory',
       launchCommand: 'codebuddy -p --output-format stream-json --input-format stream-json --permission-mode bypassPermissions',
       multicaReferencePath: 'agent/codebuddy.go',
+    },
+  },
+  {
+    id: 'antigravity',
+    displayName: 'Antigravity',
+    logoPath: '/ui/assets/platforms/antigravity.svg',
+    runtime: {
+      binaryNames: ['agy'],
+      versionArgs: ['--version'],
+      authEnv: ['GEMINI_API_KEY', 'GOOGLE_GENAI_USE_VERTEXAI', 'GOOGLE_GENAI_USE_GCA'],
+      capabilities: DEFAULT_CAPABILITIES,
+    },
+    skills: {
+      roots: [
+        { id: 'antigravity-config', kind: 'global', path: '~/.gemini/config/skills', autoBind: 'when-parent-exists' },
+        { id: 'antigravity-cli', kind: 'global', path: '~/.gemini/antigravity-cli/skills', autoBind: 'when-parent-exists' },
+        { id: 'antigravity-project', kind: 'project', path: '.agents/skills', autoBind: 'manual' },
+      ],
+    },
+    executor: {
+      kind: 'antigravity-stream-json',
+      backendFactoryExport: 'antigravityBackendFactory',
+      launchCommand: 'agy -p <prompt> --output-format stream-json --dangerously-skip-permissions',
+      multicaReferencePath: 'agent/antigravity.go',
     },
   },
   {

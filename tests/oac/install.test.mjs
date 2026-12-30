@@ -83,7 +83,7 @@ test('runOac help shows primary bare install flow and registry platform host lis
   assert.match(result.stdout, /oac install/);
   assert.match(result.stdout, /oac doctor/);
   assert.match(result.stdout, /uninstall\s+Remove OAC shim/);
-  assert.match(result.stdout, /oac install --host <claude-code\|codex\|copilot\|opencode\|openclaw\|hermes\|gemini\|pi\|cursor\|kimi\|kiro\|codebuddy\|zcode\|workbuddy\|dsh\|grok-bot>/);
+  assert.match(result.stdout, /oac install --host <claude-code\|codex\|copilot\|opencode\|openclaw\|hermes\|gemini\|pi\|cursor\|kimi\|kiro\|codebuddy\|zcode\|workbuddy\|antigravity\|dsh\|grok-bot>/);
 });
 
 test('runOac installs shared skills, metabot shim, and codex host bindings for an explicit host', async (t) => {
@@ -341,6 +341,26 @@ test('runOac install can force-bind WorkBuddy and CodeBuddy-compatible skill roo
   await assertSymlinkPointsTo(
     path.join(systemHome, '.codebuddy', 'skills', 'metabot-help'),
     path.join(systemHome, '.metabot', 'host-skills', 'workbuddy', 'metabot-help'),
+  );
+});
+
+test('runOac install can force-bind Antigravity global skill roots', async (t) => {
+  const { systemHome } = await createSystemHome('oac-install-force-antigravity-');
+  t.after(async () => fs.rm(systemHome, { recursive: true, force: true }));
+
+  const antigravity = await runOacCli(systemHome, ['install', '--host', 'antigravity']);
+  assert.equal(antigravity.exitCode, 0);
+  assert.equal(antigravity.payload.ok, true);
+  assert.equal(antigravity.payload.data.host, 'antigravity');
+  assert.ok(antigravity.payload.data.boundRoots.some((root) => root.platformId === 'antigravity' && root.rootId === 'antigravity-config'));
+  assert.ok(antigravity.payload.data.boundRoots.some((root) => root.platformId === 'antigravity' && root.rootId === 'antigravity-cli'));
+  await assertSymlinkPointsTo(
+    path.join(systemHome, '.gemini', 'config', 'skills', 'metabot-help'),
+    path.join(systemHome, '.metabot', 'host-skills', 'antigravity', 'metabot-help'),
+  );
+  await assertSymlinkPointsTo(
+    path.join(systemHome, '.gemini', 'antigravity-cli', 'skills', 'metabot-help'),
+    path.join(systemHome, '.metabot', 'host-skills', 'antigravity', 'metabot-help'),
   );
 });
 
