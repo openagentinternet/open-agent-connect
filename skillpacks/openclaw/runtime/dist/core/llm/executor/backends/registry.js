@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.createRegistryBackendFactories = createRegistryBackendFactories;
 const platformRegistry_1 = require("../../../platform/platformRegistry");
+const antigravity_1 = require("./antigravity");
 const claude_1 = require("./claude");
 const codex_1 = require("./codex");
 const codebuddy_1 = require("./codebuddy");
@@ -29,6 +30,7 @@ const FACTORY_BY_EXECUTOR_KIND = {
     'acp-kiro': kiro_1.kiroBackendFactory,
     'codebuddy-stream-json': codebuddy_1.codeBuddyBackendFactory,
     'zcode-json': zcode_1.zcodeBackendFactory,
+    'antigravity-stream-json': antigravity_1.antigravityBackendFactory,
 };
 function createRegistryBackendFactories() {
     return Object.fromEntries((0, platformRegistry_1.getRuntimePlatforms)().map((platform) => [
