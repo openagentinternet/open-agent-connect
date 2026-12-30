@@ -1,8 +1,20 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.createTurnMemoryLlmHooks = createTurnMemoryLlmHooks;
 exports.isSubstantiveMemoryText = isSubstantiveMemoryText;
 exports.buildTurnMemoryExtractionPrompts = buildTurnMemoryExtractionPrompts;
 exports.parseTurnMemoryExtractionPayload = parseTurnMemoryExtractionPayload;
+/** Use one completion transport for both stages of turn extraction. */
+function createTurnMemoryLlmHooks(complete) {
+    return {
+        judgeComplete: async (system, prompt) => (await complete(system, prompt)) ?? '',
+        llmExtract: async (input) => {
+            const prompts = buildTurnMemoryExtractionPrompts(input);
+            const text = await complete(prompts.system, prompts.user);
+            return text ? parseTurnMemoryExtractionPayload(text) : null;
+        },
+    };
+}
 /** Substantive-turn gate (IDBots isSubstantiveMemoryText): ≥8 chars of
  * non-code-block text — tiny acknowledgements skip the LLM entirely. */
 function isSubstantiveMemoryText(userText) {

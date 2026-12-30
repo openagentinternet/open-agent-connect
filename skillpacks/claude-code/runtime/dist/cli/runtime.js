@@ -60,7 +60,10 @@ const node_fs_1 = __importDefault(require("node:fs"));
 const node_crypto_1 = require("node:crypto");
 const node_path_1 = __importDefault(require("node:path"));
 const node_child_process_1 = require("node:child_process");
+const node_http_1 = __importDefault(require("node:http"));
+const node_https_1 = __importDefault(require("node:https"));
 const node_net_1 = __importDefault(require("node:net"));
+const consumers_1 = require("node:stream/consumers");
 const daemonStartupDiagnostics_1 = require("./daemonStartupDiagnostics");
 const claudeHookInstaller_1 = require("../core/agents/claudeHookInstaller");
 const agents_1 = require("./commands/agents");
@@ -1433,11 +1436,19 @@ async function startDetachedDaemon(context, options = {}) {
 }
 async function requestJson(context, method, routePath, body, options = {}) {
     const baseUrl = await ensureDaemonBaseUrl(context, options);
-    const response = await fetch(`${baseUrl}${routePath}`, {
-        method,
-        headers: body ? { 'content-type': 'application/json' } : undefined,
-        body: body ? JSON.stringify(body) : undefined,
-    });
+    const url = `${baseUrl}${routePath}`;
+    const headers = body ? { 'content-type': 'application/json' } : undefined;
+    const payload = body ? JSON.stringify(body) : undefined;
+    if (options.waitForTurn) {
+        // A synchronous executor turn can outlast fetch's response-header timeout.
+        // Leave the deadline to the backend and never retry a delegated action.
+        const transport = url.startsWith('https:') ? node_https_1.default : node_http_1.default;
+        const response = await new Promise((resolve, reject) => {
+            transport.request(url, { method, headers }, resolve).on('error', reject).end(payload);
+        });
+        return (0, consumers_1.json)(response);
+    }
+    const response = await fetch(url, { method, headers, body: payload });
     return response.json();
 }
 async function requestText(context, method, routePath) {
@@ -3997,12 +4008,7 @@ function createDefaultCliDependencies(context) {
                         : undefined,
                     userMessageId: typeof input.payload.userMessageId === 'string' ? input.payload.userMessageId : undefined,
                     assistantMessageId: typeof input.payload.assistantMessageId === 'string' ? input.payload.assistantMessageId : undefined,
-                    judgeComplete: async (systemPrompt, userPrompt) => (await complete(systemPrompt, userPrompt)) ?? '',
-                    llmExtract: async (extractionInput) => {
-                        const prompts = (0, memoryTurnExtraction_1.buildTurnMemoryExtractionPrompts)(extractionInput);
-                        const text = await complete(prompts.system, prompts.user);
-                        return text ? (0, memoryTurnExtraction_1.parseTurnMemoryExtractionPayload)(text) : null;
-                    },
+                    ...(0, memoryTurnExtraction_1.createTurnMemoryLlmHooks)(complete),
                 });
                 return (0, commandResult_1.commandSuccess)(result);
             },
@@ -5245,6 +5251,7 @@ function createDefaultCliDependencies(context) {
         bot: {
             listProfiles: async () => requestJson(context, 'GET', '/api/bot/profiles'),
             getProfile: async (input) => requestJson(context, 'GET', `/api/bot/profiles/${encodeURIComponent(input.slug)}`),
+            exec: async ({ slug, ...body }) => requestJson(context, 'POST', `/api/bot/profiles/${encodeURIComponent(slug)}/exec`, body, { waitForTurn: true }),
             createProfile: async (input) => requestJson(context, 'POST', '/api/bot/profiles', input),
             updateProfile: async (input) => {
                 const { slug, ...body } = input;

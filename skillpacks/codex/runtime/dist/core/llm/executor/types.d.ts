@@ -19,6 +19,8 @@ export interface LlmExecutionRequest {
     skillSourcePaths?: Record<string, string>;
     skillIsolation?: 'strict';
     resumeSessionId?: string;
+    /** A verified OAC session being continued. Keep its state home and require a real resume. */
+    resumeSource?: Pick<LlmSessionRecord, 'providerStateHome'>;
     model?: string;
     metaBotSlug?: string;
     env?: Record<string, string>;

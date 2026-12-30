@@ -1,4 +1,5 @@
 import type { Readable } from 'node:stream';
+import type { BotExecRequest } from '../core/bot/botExecService';
 import type { MetabotCommandResult } from '../core/contracts/commandResult';
 import type { ChainHistoryKind, RecordChainReadInput } from '../core/chainhistory/types';
 import type { ConcreteSkillHost, SkillRenderFormat } from '../core/skills/skillContractTypes';
@@ -958,6 +959,7 @@ export interface CliDependencies {
         getProfile?: (input: {
             slug: string;
         }) => Awaitable<MetabotCommandResult<unknown>>;
+        exec?: (input: BotExecRequest) => Awaitable<MetabotCommandResult<unknown>>;
         createProfile?: (input: Record<string, unknown>) => Awaitable<MetabotCommandResult<unknown>>;
         updateProfile?: (input: {
             slug: string;

@@ -10,6 +10,8 @@ export interface ResolveRuntimeInput {
     metaBotSlug?: string;
     explicitRuntimeId?: string;
     excludeRuntimeIds?: string[];
+    /** Only execute on an enabled binding, including when resuming a specific runtime. */
+    requireBinding?: boolean;
 }
 export interface ResolveRuntimeResult {
     runtime: LlmRuntime | null;

@@ -1,4 +1,7 @@
 import type { MemoryGuardLevel } from './memoryExtractor';
+import type { ApplyTurnMemoryUpdatesOptions } from './memoryTypes';
+/** Use one completion transport for both stages of turn extraction. */
+export declare function createTurnMemoryLlmHooks(complete: (system: string, prompt: string) => Promise<string | null>): Pick<ApplyTurnMemoryUpdatesOptions, 'judgeComplete' | 'llmExtract'>;
 /** One LLM-extracted change: a durable fact to add or an instruction to delete. */
 export interface MemoryTurnExtractionChange {
     action: 'add' | 'delete';

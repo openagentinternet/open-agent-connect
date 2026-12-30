@@ -17,7 +17,7 @@ exports.OWNER_SCOPE_KEY = 'owner:self';
  * external channel and follows the contact/conversation privacy rules.
  * 'cowork_ui' kept for IDBots port parity.
  */
-exports.LOCAL_MEMORY_CHANNELS = new Set(['cowork_ui', 'dsh', '']);
+exports.LOCAL_MEMORY_CHANNELS = new Set(['cowork_ui', 'dsh', 'bot-exec', '']);
 function isLocalMemoryChannel(channel) {
     return exports.LOCAL_MEMORY_CHANNELS.has(normalizeScopeChannel(channel));
 }
