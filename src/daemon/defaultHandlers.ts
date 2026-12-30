@@ -48,6 +48,7 @@ import type {
   LlmRuntimesState,
 } from '../core/llm/llmTypes';
 import type { LlmExecutor, LlmExecutionRequest } from '../core/llm/executor';
+import { BotExecError, runBotExec } from '../core/bot/botExecService';
 import {
   MAX_LOCAL_BOT_PROFILES,
   buildMetabotProfileDraftFromIdentity,
@@ -19450,6 +19451,23 @@ export function createDefaultMetabotDaemonHandlers(input: {
       }),
     },
     bot: {
+      exec: async (request) => {
+        try {
+          const result = await runBotExec(request, {
+            systemHomeDir: normalizedSystemHomeDir,
+            llmExecutor: input.llmExecutor,
+          });
+          if (result.status === 'completed') return commandSuccess(result);
+          return commandFailed(
+            `llm_execute_${result.status}`,
+            result.error || `LLM execution ended with status ${result.status}.`,
+            { data: { ...result } },
+          );
+        } catch (error) {
+          if (error instanceof BotExecError) return commandFailed(error.code, error.message);
+          return commandFailed('llm_execute_failed', error instanceof Error ? error.message : String(error));
+        }
+      },
       getStats: async () => {
         const profiles = await listIdentityProfiles(normalizedSystemHomeDir).catch(() => []);
         const runtimeStore = createLlmRuntimeStore(input.homeDir);

@@ -27,6 +27,7 @@ const llmBindingStore_1 = require("../core/llm/llmBindingStore");
 const llmRuntimeDiscovery_1 = require("../core/llm/llmRuntimeDiscovery");
 const platformRegistry_1 = require("../core/platform/platformRegistry");
 const llmTypes_1 = require("../core/llm/llmTypes");
+const botExecService_1 = require("../core/bot/botExecService");
 const metabotProfileManager_1 = require("../core/bot/metabotProfileManager");
 const metabotHomepage_1 = require("../core/bot/metabotHomepage");
 const dshLlm_1 = require("../core/bot/dshLlm");
@@ -16726,6 +16727,22 @@ function createDefaultMetabotDaemonHandlers(input) {
             }),
         },
         bot: {
+            exec: async (request) => {
+                try {
+                    const result = await (0, botExecService_1.runBotExec)(request, {
+                        systemHomeDir: normalizedSystemHomeDir,
+                        llmExecutor: input.llmExecutor,
+                    });
+                    if (result.status === 'completed')
+                        return (0, commandResult_1.commandSuccess)(result);
+                    return (0, commandResult_1.commandFailed)(`llm_execute_${result.status}`, result.error || `LLM execution ended with status ${result.status}.`, { data: { ...result } });
+                }
+                catch (error) {
+                    if (error instanceof botExecService_1.BotExecError)
+                        return (0, commandResult_1.commandFailed)(error.code, error.message);
+                    return (0, commandResult_1.commandFailed)('llm_execute_failed', error instanceof Error ? error.message : String(error));
+                }
+            },
             getStats: async () => {
                 const profiles = await (0, identityProfiles_1.listIdentityProfiles)(normalizedSystemHomeDir).catch(() => []);
                 const runtimeStore = (0, llmRuntimeStore_1.createLlmRuntimeStore)(input.homeDir);

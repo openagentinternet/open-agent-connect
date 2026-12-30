@@ -156,6 +156,19 @@ test('resumed sessions run against the real provider home (no redirection)', asy
   assert.equal(session.providerStateHome, undefined);
 });
 
+test('a verified resume keeps the recorded provider home even outside recent session history', async () => {
+  const providerStateHome = await mkdtempTempRoot('metabot-llm-prior-home-');
+  const { captured, session } = await runExecution({
+    provider: 'kimi',
+    envName: 'KIMI_CODE_HOME',
+    sourceEntries: {},
+    requestExtra: { resumeSessionId: 'older-thread', resumeSource: { providerStateHome } },
+  });
+
+  assert.equal(captured.requestEnv.KIMI_CODE_HOME, providerStateHome);
+  assert.equal(session.providerStateHome, providerStateHome);
+});
+
 test('resuming an executor-created session redirects back into its isolated provider home', async () => {
   const base = await mkdtempTempRoot('metabot-llm-exec-home-resume-');
   const sourceHome = path.join(base, 'source-home');

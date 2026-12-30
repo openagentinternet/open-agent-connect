@@ -545,9 +545,11 @@ class LlmExecutor {
             // redirect the CLI's state home when the platform declares a policy.
             // Strict skill isolation already runs against an isolated HOME, so the
             // scope's platform-home env vars stay authoritative there.
-            const resumeStateHome = request.resumeSessionId
-                ? await this.findResumeStateHome(request.runtime.provider, request.resumeSessionId)
-                : null;
+            const resumeStateHome = request.resumeSource
+                ? request.resumeSource.providerStateHome
+                : request.resumeSessionId
+                    ? await this.findResumeStateHome(request.runtime.provider, request.resumeSessionId)
+                    : null;
             const executionHome = isolationScope
                 ? null
                 : request.resumeSessionId && !resumeStateHome

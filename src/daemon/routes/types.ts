@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Buffer } from 'node:buffer';
 import type { BrowserHttpHandlers } from '../../browser/http';
+import type { BotExecRequest, BotExecResult } from '../../core/bot/botExecService';
 import type { MetabotCommandResult } from '../../core/contracts/commandResult';
 import type { MetaAppStageEvent } from '../../core/metaapp/stageEvents';
 
@@ -581,6 +582,7 @@ export interface MetabotDaemonHttpHandlers {
     getStats?: () => Awaitable<MetabotCommandResult<unknown>>;
     listProfiles?: () => Awaitable<MetabotCommandResult<unknown>>;
     getProfile?: (input: { slug: string }) => Awaitable<MetabotCommandResult<unknown>>;
+    exec?: (input: BotExecRequest) => Awaitable<MetabotCommandResult<BotExecResult>>;
     createProfile?: (input: Record<string, unknown>) => Awaitable<MetabotCommandResult<unknown>>;
     /** Sign + publish the /info/owner owner-binding pin for an existing Bot. */
     bindOwner?: (input: { slug: string }) => Awaitable<MetabotCommandResult<unknown>>;

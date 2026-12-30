@@ -449,9 +449,11 @@ export function createCodexBackend(binaryPath: string, env?: Record<string, stri
               developerInstructions: request.systemPrompt,
             }), 'thread resume response');
             threadId = extractThreadId(resumed) ?? request.resumeSessionId;
-          } catch {
+          } catch (error) {
+            if (request.resumeSource) throw error;
             const started = await awaitRpc(requestRpc('thread/start', {
               cwd: request.cwd,
+              model: request.model,
               developerInstructions: request.systemPrompt,
               persistExtendedHistory: true,
             }), 'thread start response');
@@ -460,6 +462,7 @@ export function createCodexBackend(binaryPath: string, env?: Record<string, stri
         } else {
           const started = await awaitRpc(requestRpc('thread/start', {
             cwd: request.cwd,
+            model: request.model,
             approvalPolicy: null,
             sandbox: null,
             developerInstructions: request.systemPrompt,

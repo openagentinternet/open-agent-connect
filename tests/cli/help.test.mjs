@@ -300,8 +300,25 @@ test('runCli prints bot group help for profile, runtime, and session commands', 
   const output = stdout.join('');
   assert.match(output, /^Usage:\s+metabot bot <subcommand>/m);
   assert.match(output, /show\s+Show one local MetaBot profile\./);
+  assert.match(output, /exec\s+Run one prompt as a selected local MetaBot\./);
   assert.match(output, /runtimes\s+List or discover LLM runtimes for a MetaBot profile\./);
   assert.match(output, /sessions\s+List runtime sessions for a MetaBot profile\./);
+});
+
+test('bot exec help requires an explicit actor and one prompt source', async () => {
+  const { exitCode, payload } = await readHelpJson(['bot', 'exec']);
+  assert.equal(exitCode, 0);
+  assert.match(payload.usage, /^metabot bot exec --from <bot-slug> \(--prompt <text> \| --prompt-file <path> \| --prompt-stdin\)/);
+  assert.deepEqual(payload.requiredFlags.map(({ flag }) => flag), ['--from']);
+  assert.doesNotMatch(payload.requiredFlags[0].description, /optional|omit/i);
+  for (const flag of [
+    '--prompt', '--prompt-file', '--prompt-stdin', '--cwd', '--session-id',
+    '--channel', '--timeout-ms', '--model', '--no-memory', '--no-extract',
+  ]) {
+    assert.ok(payload.optionalFlags.some((entry) => entry.flag === flag), flag);
+  }
+  assert.ok(payload.successFields.includes('output'));
+  assert.ok(payload.successFields.includes('sessionId'));
 });
 
 test('runCli prints bot sessions help with actor and limit selectors', async () => {
@@ -323,6 +340,7 @@ test('runCli prints machine-readable help for bot profile/config/runtime leaf co
   const leafCommands = [
     ['bot', 'list'],
     ['bot', 'show'],
+    ['bot', 'exec'],
     ['bot', 'create'],
     ['bot', 'update'],
     ['bot', 'delete'],
@@ -1337,6 +1355,7 @@ test('runCli machine-readable help resolves every public leaf command to its exa
     ['identity', 'list'],
     ['bot', 'list'],
     ['bot', 'show'],
+    ['bot', 'exec'],
     ['bot', 'create'],
     ['bot', 'update'],
     ['bot', 'delete'],

@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
+import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
+import { json as readJsonStream } from 'node:stream/consumers';
 import {
   classifyDaemonRecordState,
   collectDaemonStartupDiagnostics,
@@ -82,10 +85,7 @@ import {
   buildMemoryBlocksForRequest,
 } from '../core/memory/memoryService';
 import { buildPersonaSessionSystemPrompt } from '../core/prompt/sessionSystemPrompt';
-import {
-  buildTurnMemoryExtractionPrompts,
-  parseTurnMemoryExtractionPayload,
-} from '../core/memory/memoryTurnExtraction';
+import { createTurnMemoryLlmHooks } from '../core/memory/memoryTurnExtraction';
 import {
   appendTranscriptTurn,
   listRecentChats,
@@ -1863,14 +1863,22 @@ async function requestJson<T>(
   method: 'GET' | 'POST' | 'PUT' | 'DELETE',
   routePath: string,
   body?: Record<string, unknown>,
-  options: { allowUnindexedExplicitHome?: boolean } = {},
+  options: { allowUnindexedExplicitHome?: boolean; waitForTurn?: boolean } = {},
 ): Promise<MetabotCommandResult<T>> {
   const baseUrl = await ensureDaemonBaseUrl(context, options);
-  const response = await fetch(`${baseUrl}${routePath}`, {
-    method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  const url = `${baseUrl}${routePath}`;
+  const headers = body ? { 'content-type': 'application/json' } : undefined;
+  const payload = body ? JSON.stringify(body) : undefined;
+  if (options.waitForTurn) {
+    // A synchronous executor turn can outlast fetch's response-header timeout.
+    // Leave the deadline to the backend and never retry a delegated action.
+    const transport = url.startsWith('https:') ? https : http;
+    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      transport.request(url, { method, headers }, resolve).on('error', reject).end(payload);
+    });
+    return readJsonStream(response) as Promise<MetabotCommandResult<T>>;
+  }
+  const response = await fetch(url, { method, headers, body: payload });
   return response.json() as Promise<MetabotCommandResult<T>>;
 }
 
@@ -4969,12 +4977,7 @@ return {
             : undefined,
           userMessageId: typeof input.payload.userMessageId === 'string' ? input.payload.userMessageId : undefined,
           assistantMessageId: typeof input.payload.assistantMessageId === 'string' ? input.payload.assistantMessageId : undefined,
-          judgeComplete: async (systemPrompt, userPrompt) => (await complete(systemPrompt, userPrompt)) ?? '',
-          llmExtract: async (extractionInput) => {
-            const prompts = buildTurnMemoryExtractionPrompts(extractionInput);
-            const text = await complete(prompts.system, prompts.user);
-            return text ? parseTurnMemoryExtractionPayload(text) : null;
-          },
+          ...createTurnMemoryLlmHooks(complete),
         });
         return commandSuccess(result as unknown as Record<string, unknown>);
       },
@@ -6188,6 +6191,8 @@ return {
       listProfiles: async () => requestJson(context, 'GET', '/api/bot/profiles'),
       getProfile: async (input) =>
         requestJson(context, 'GET', `/api/bot/profiles/${encodeURIComponent(input.slug)}`),
+      exec: async ({ slug, ...body }) =>
+        requestJson(context, 'POST', `/api/bot/profiles/${encodeURIComponent(slug)}/exec`, body, { waitForTurn: true }),
       createProfile: async (input) => requestJson(context, 'POST', '/api/bot/profiles', input),
       updateProfile: async (input) => {
         const { slug, ...body } = input;

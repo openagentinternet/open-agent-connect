@@ -58,6 +58,7 @@ async function startServer(options = {}) {
     botStats: [],
     botProfiles: [],
     botProfile: [],
+    botExec: [],
     botCreateProfile: [],
     botRetryProfileSetup: [],
     botUpdateProfile: [],
@@ -656,6 +657,13 @@ async function startServer(options = {}) {
             fallbackProvider: null,
           },
         });
+      },
+      exec: async (input) => {
+        calls.botExec.push(input);
+        if (input.slug === 'missing') {
+          return commandFailed('profile_not_found', 'Profile not found: missing');
+        }
+        return commandSuccess({ slug: input.slug, status: 'completed', output: 'Hello' });
       },
       createProfile: async (input) => {
         calls.botCreateProfile.push(input);
@@ -1833,6 +1841,39 @@ test('GET /api/bot/profiles/:slug returns one MetaBot profile or a 404', async (
   assert.equal(missingResponse.status, 404);
   assert.equal(missingPayload.code, 'profile_not_found');
   assert.deepEqual(server.calls.botProfile, [{ slug: 'alice-bot' }, { slug: 'missing' }]);
+});
+
+test('POST /api/bot/profiles/:slug/exec validates the prompt and executes only as the path profile', async (t) => {
+  const server = await startServer();
+  t.after(async () => server.close());
+  const post = (slug, body) => fetch(`${server.baseUrl}/api/bot/profiles/${slug}/exec`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const request = {
+    prompt: 'Say hello',
+    cwd: '/tmp/project',
+    sessionId: 'llm-session-1',
+    channel: 'dsh',
+    timeoutMs: 45000,
+    model: 'test-model',
+    includeMemory: false,
+    extractMemory: false,
+  };
+
+  const blank = await post('alice-bot', { prompt: '   ' });
+  assert.equal(blank.status, 400);
+  assert.deepEqual(server.calls.botExec, []);
+
+  const response = await post('alice-bot', { ...request, slug: 'bob-bot' });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).data.output, 'Hello');
+  assert.deepEqual(server.calls.botExec, [{ slug: 'alice-bot', ...request }]);
+
+  const missing = await post('missing', { prompt: 'Say hello' });
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).code, 'profile_not_found');
 });
 
 test('POST /api/bot/profiles validates and forwards MetaBot creation', async (t) => {

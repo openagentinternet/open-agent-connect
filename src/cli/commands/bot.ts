@@ -1,5 +1,6 @@
+import path from 'node:path';
 import { commandFailed, type MetabotCommandResult } from '../../core/contracts/commandResult';
-import { commandMissingFlag, commandUnknownSubcommand, hasFlag, readFlagValue, readJsonFile, redactSensitiveArgs } from './helpers';
+import { commandMissingFlag, commandUnknownSubcommand, hasFlag, readFlagValue, readJsonFile, readStdinText, redactSensitiveArgs } from './helpers';
 import type { CliRuntimeContext } from '../types';
 
 function readFromSlug(args: string[]): string | null {
@@ -17,8 +18,74 @@ function missingFrom(): MetabotCommandResult<never> {
   return commandMissingFlag('--from');
 }
 
+async function runBotExec(args: string[], context: CliRuntimeContext): Promise<MetabotCommandResult<unknown>> {
+  const slug = readFromSlug(args)?.trim();
+  if (!slug || slug.startsWith('--')) return missingFrom();
+
+  const sources = args.filter((arg) => ['--prompt', '--prompt-file', '--prompt-stdin'].includes(arg));
+  if (sources.length !== 1) {
+    return commandFailed(
+      sources.length ? 'conflicting_flags' : 'missing_prompt',
+      'Provide exactly one of --prompt, --prompt-file, or --prompt-stdin.',
+    );
+  }
+
+  // Validate all options before opening a file or waiting for stdin.
+  const values = new Map<string, string>();
+  for (let index = 0; index < args.length; index++) {
+    const flag = args[index];
+    if (['--prompt-stdin', '--no-memory', '--no-extract', '--json'].includes(flag)) continue;
+    if (!['--from', '--prompt', '--prompt-file', '--cwd', '--session-id', '--channel', '--timeout-ms', '--model'].includes(flag)) {
+      return commandFailed('invalid_flag', 'Unexpected bot exec argument. See metabot bot exec --help.');
+    }
+    if (values.has(flag)) return commandFailed('conflicting_flags', `Provide ${flag} only once.`);
+    const value = args[++index];
+    if (!value?.trim() || value.startsWith('--')) {
+      return commandFailed(flag === '--prompt' ? 'missing_prompt' : 'invalid_flag', `Missing value for ${flag}.`);
+    }
+    values.set(flag, value);
+  }
+  const timeout = values.get('--timeout-ms');
+  const timeoutMs = timeout && /^\d+$/.test(timeout) ? Number(timeout) : undefined;
+  if (timeout !== undefined && (!timeoutMs || !Number.isSafeInteger(timeoutMs))) {
+    return commandFailed('invalid_flag', '--timeout-ms must be a positive integer number of milliseconds.');
+  }
+  const handler = context.dependencies.bot?.exec;
+  if (!handler) return commandFailed('not_implemented', 'Bot exec handler is not configured.');
+
+  let prompt = values.get('--prompt');
+  const file = values.get('--prompt-file');
+  if (file) {
+    try {
+      prompt = await context.readTextFile(path.resolve(context.cwd, file));
+    } catch (error) {
+      return commandFailed('invalid_prompt_file', error instanceof Error ? error.message : String(error));
+    }
+  } else if (hasFlag(args, '--prompt-stdin')) {
+    prompt = await readStdinText(context.stdin);
+  }
+  if (!prompt?.trim()) return commandFailed('missing_prompt', 'The prompt must contain non-whitespace text.');
+
+  const sessionId = values.get('--session-id')?.trim();
+  const channel = values.get('--channel')?.trim();
+  const model = values.get('--model')?.trim();
+  return handler({
+    slug,
+    prompt,
+    cwd: path.resolve(context.cwd, values.get('--cwd') ?? '.'),
+    ...(sessionId ? { sessionId } : {}),
+    ...(channel ? { channel } : {}),
+    ...(timeoutMs ? { timeoutMs } : {}),
+    ...(model ? { model } : {}),
+    ...(hasFlag(args, '--no-memory') ? { includeMemory: false } : {}),
+    ...(hasFlag(args, '--no-extract') ? { extractMemory: false } : {}),
+  });
+}
+
 export async function runBotCommand(args: string[], context: CliRuntimeContext): Promise<MetabotCommandResult<unknown>> {
   const [subcommand, nested] = args;
+
+  if (subcommand === 'exec') return runBotExec(args.slice(1), context);
 
   if (subcommand === 'list') {
     const handler = context.dependencies.bot?.listProfiles;

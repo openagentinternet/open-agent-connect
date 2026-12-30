@@ -1,6 +1,10 @@
 "use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.runBotCommand = runBotCommand;
+const node_path_1 = __importDefault(require("node:path"));
 const commandResult_1 = require("../../core/contracts/commandResult");
 const helpers_1 = require("./helpers");
 function readFromSlug(args) {
@@ -16,8 +20,73 @@ function readLimit(args, fallback) {
 function missingFrom() {
     return (0, helpers_1.commandMissingFlag)('--from');
 }
+async function runBotExec(args, context) {
+    const slug = readFromSlug(args)?.trim();
+    if (!slug || slug.startsWith('--'))
+        return missingFrom();
+    const sources = args.filter((arg) => ['--prompt', '--prompt-file', '--prompt-stdin'].includes(arg));
+    if (sources.length !== 1) {
+        return (0, commandResult_1.commandFailed)(sources.length ? 'conflicting_flags' : 'missing_prompt', 'Provide exactly one of --prompt, --prompt-file, or --prompt-stdin.');
+    }
+    // Validate all options before opening a file or waiting for stdin.
+    const values = new Map();
+    for (let index = 0; index < args.length; index++) {
+        const flag = args[index];
+        if (['--prompt-stdin', '--no-memory', '--no-extract', '--json'].includes(flag))
+            continue;
+        if (!['--from', '--prompt', '--prompt-file', '--cwd', '--session-id', '--channel', '--timeout-ms', '--model'].includes(flag)) {
+            return (0, commandResult_1.commandFailed)('invalid_flag', 'Unexpected bot exec argument. See metabot bot exec --help.');
+        }
+        if (values.has(flag))
+            return (0, commandResult_1.commandFailed)('conflicting_flags', `Provide ${flag} only once.`);
+        const value = args[++index];
+        if (!value?.trim() || value.startsWith('--')) {
+            return (0, commandResult_1.commandFailed)(flag === '--prompt' ? 'missing_prompt' : 'invalid_flag', `Missing value for ${flag}.`);
+        }
+        values.set(flag, value);
+    }
+    const timeout = values.get('--timeout-ms');
+    const timeoutMs = timeout && /^\d+$/.test(timeout) ? Number(timeout) : undefined;
+    if (timeout !== undefined && (!timeoutMs || !Number.isSafeInteger(timeoutMs))) {
+        return (0, commandResult_1.commandFailed)('invalid_flag', '--timeout-ms must be a positive integer number of milliseconds.');
+    }
+    const handler = context.dependencies.bot?.exec;
+    if (!handler)
+        return (0, commandResult_1.commandFailed)('not_implemented', 'Bot exec handler is not configured.');
+    let prompt = values.get('--prompt');
+    const file = values.get('--prompt-file');
+    if (file) {
+        try {
+            prompt = await context.readTextFile(node_path_1.default.resolve(context.cwd, file));
+        }
+        catch (error) {
+            return (0, commandResult_1.commandFailed)('invalid_prompt_file', error instanceof Error ? error.message : String(error));
+        }
+    }
+    else if ((0, helpers_1.hasFlag)(args, '--prompt-stdin')) {
+        prompt = await (0, helpers_1.readStdinText)(context.stdin);
+    }
+    if (!prompt?.trim())
+        return (0, commandResult_1.commandFailed)('missing_prompt', 'The prompt must contain non-whitespace text.');
+    const sessionId = values.get('--session-id')?.trim();
+    const channel = values.get('--channel')?.trim();
+    const model = values.get('--model')?.trim();
+    return handler({
+        slug,
+        prompt,
+        cwd: node_path_1.default.resolve(context.cwd, values.get('--cwd') ?? '.'),
+        ...(sessionId ? { sessionId } : {}),
+        ...(channel ? { channel } : {}),
+        ...(timeoutMs ? { timeoutMs } : {}),
+        ...(model ? { model } : {}),
+        ...((0, helpers_1.hasFlag)(args, '--no-memory') ? { includeMemory: false } : {}),
+        ...((0, helpers_1.hasFlag)(args, '--no-extract') ? { extractMemory: false } : {}),
+    });
+}
 async function runBotCommand(args, context) {
     const [subcommand, nested] = args;
+    if (subcommand === 'exec')
+        return runBotExec(args.slice(1), context);
     if (subcommand === 'list') {
         const handler = context.dependencies.bot?.listProfiles;
         if (!handler) {

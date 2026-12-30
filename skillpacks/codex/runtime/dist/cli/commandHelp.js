@@ -233,6 +233,7 @@ const COMMAND_HELP_SPECS = [
         subcommands: [
             { name: 'list', summary: 'List local MetaBot profiles.' },
             { name: 'show', summary: 'Show one local MetaBot profile.' },
+            { name: 'exec', summary: 'Run one prompt as a selected local MetaBot.' },
             { name: 'create', summary: 'Create one local MetaBot profile.' },
             { name: 'bind-owner', summary: 'Bind a MetaBot to its owner GlobalMetaID.' },
             { name: 'update', summary: 'Update one local MetaBot profile.' },
@@ -306,6 +307,36 @@ const COMMAND_HELP_SPECS = [
         usage: 'metabot bot show --from <bot-slug>',
         requiredFlags: [FROM_BOT_FLAG],
         examples: ['metabot bot show --from alice'],
+    },
+    {
+        commandPath: ['bot', 'exec'],
+        summary: 'Run one prompt through the selected MetaBot runtime and wait for its reply. Choose exactly one prompt source.',
+        usage: 'metabot bot exec --from <bot-slug> (--prompt <text> | --prompt-file <path> | --prompt-stdin) [--cwd <dir>] [--session-id <id>] [--channel <name>] [--timeout-ms <ms>] [--model <id>] [--no-memory] [--no-extract]',
+        requiredFlags: [
+            { flag: '--from', value: '<bot-slug>', description: 'Local MetaBot profile to run. Required for every invocation.' },
+        ],
+        optionalFlags: [
+            { flag: '--prompt', value: '<text>', description: 'Pass the prompt as a command-line argument.' },
+            { flag: '--prompt-file', value: '<path>', description: 'Read a UTF-8 file. Relative paths use the current directory of the caller.' },
+            { flag: '--prompt-stdin', description: 'Read the UTF-8 prompt from standard input until EOF.' },
+            { flag: '--cwd', value: '<dir>', description: 'Working directory for the runtime. Defaults to the current directory of the caller.' },
+            { flag: '--session-id', value: '<id>', description: 'Resume a session recorded for this Bot in OAC using its OAC or provider session ID.' },
+            { flag: '--channel', value: '<name>', description: 'Memory and transcript channel. Defaults to bot-exec.' },
+            { flag: '--timeout-ms', value: '<ms>', description: 'Positive integer timeout in milliseconds. Defaults to the executor timeout.' },
+            { flag: '--model', value: '<id>', description: 'Override the model for this turn.' },
+            { flag: '--no-memory', description: 'Skip memory injection, transcript mirroring, and extraction for this turn.' },
+            { flag: '--no-extract', description: 'Skip extraction of new memories after the reply.' },
+            HELP_JSON_FLAG,
+        ],
+        successFields: [
+            'slug', 'botName', 'sessionId', 'providerSessionId', 'runtimeId', 'provider', 'status', 'output', 'error',
+            'durationMs', 'usage', 'memoryInjected', 'memoryMirrored', 'memoryExtracted',
+        ],
+        examples: [
+            'metabot bot exec --from alice --prompt "Summarize the latest changes."',
+            'metabot bot exec --from alice --prompt-file review.md --cwd ./project --no-extract',
+            'metabot bot exec --from alice --prompt-stdin < prompt.txt',
+        ],
     },
     {
         commandPath: ['bot', 'create'],
