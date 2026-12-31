@@ -8,17 +8,20 @@
 import type { ChainWriteRequest } from '../chain/writePin';
 import type { Signer } from '../signing/signer';
 import type { MetabotPaths } from '../state/paths';
+import { createEngramStore } from '../memory/engramStore';
+import { ENGRAM_PIN_PATH } from '../memory/engramPinProtocol';
 import { createChainHistoryStore, type ChainHistoryStore } from './store';
 
 // Private chat, group chat, and group task pins are persisted by their own
 // chat stores; identity sync pins under `/info/` are republished state, not
-// user content.
+// user content; encrypted Engram pins live in the dedicated Engram store.
 const EXCLUDED_EXACT_PATHS = new Set([
   '/protocols/simplemsg',
   '/protocols/simplegroupcreate',
   '/protocols/simplegroupjoin',
   '/protocols/simplegroupchat',
   '/protocols/simplegroupremoveuser',
+  ENGRAM_PIN_PATH,
 ]);
 const EXCLUDED_PATH_PREFIX = '/info/';
 
@@ -75,16 +78,35 @@ export function wrapSignerWithChainHistory(
         return result;
       }
       try {
+        const described = describeWritePayload(request);
+        const occurredAtMs = Date.now();
         await store.recordWrite({
           pinId,
           txId: result.txids?.[0] ?? null,
           path: request.path ?? null,
           operation: request.operation ?? result.operation ?? null,
           network: request.network ?? result.network ?? null,
-          ...describeWritePayload(request),
+          ...described,
           contentType: request.contentType ?? null,
-          occurredAtMs: Date.now(),
+          occurredAtMs,
         });
+        try {
+          const engramStore = createEngramStore(paths);
+          await engramStore.upsertNode({
+            nodeKind: 'chain_write',
+            memoryLayer: 'surface',
+            sourceRefType: 'chain_pin',
+            sourceRefId: pinId.toLowerCase(),
+            title: request.path ? `Published ${request.path}` : 'Published PIN',
+            contentSummary: described.contentText?.replace(/\s+/g, ' ').trim().slice(0, 260)
+              || `${request.contentType || 'binary'} (${described.contentBytes ?? 0} bytes)`,
+            occurredAtMs,
+            pinId,
+            publishStatus: 'published',
+          });
+        } catch {
+          // best-effort Engram mirror
+        }
       } catch (error) {
         warn(`[chain-history] failed to record chain write: ${error instanceof Error ? error.message : String(error)}`);
       }

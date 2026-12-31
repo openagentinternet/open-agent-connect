@@ -20,7 +20,14 @@ import type { KnowledgeBaseStore } from '../knowledgebase/store';
 import { extractTurnMemoryChanges } from './memoryExtractor';
 import { judgeMemoryCandidate } from './memoryJudge';
 import { isSubstantiveMemoryText, type MemoryTurnExtractionChange } from './memoryTurnExtraction';
-import { buildScopedMemoryPromptBlocks } from './memoryPromptBlocks';
+import { buildScopedMemoryPromptBlocksDetailed } from './memoryPromptBlocks';
+import { createChainHistoryStore } from '../chainhistory/store';
+import { createEngramStore, type EngramStore } from './engramStore';
+import {
+  backfillEngramGraph,
+  buildEngramAssociationBlock,
+  buildTemporalExistenceAnchorBlock,
+} from './engramCognition';
 import { resolveMemoryScopes, type ResolvedMemoryScopes } from './memoryScopeResolver';
 import { createMemoryPolicyStore, type MemoryPolicyStore } from './memoryPolicy';
 import { createMemoryStore, type MemoryStore } from './memoryStore';
@@ -166,7 +173,8 @@ export async function buildMemoryBlocksForRequest(
     });
   }
 
-  const scopedXml = buildScopedMemoryPromptBlocks({
+  const nowMs = Date.now();
+  const scopedDetailed = buildScopedMemoryPromptBlocksDetailed({
     channel: input.channel,
     ownerEntries,
     contactEntries,
@@ -175,7 +183,85 @@ export async function buildMemoryBlocksForRequest(
     maxScopedEntries: 12,
     maxOwnerOperationalPreferences: 3,
     maxTotalChars: policy.memoryPromptMaxChars,
+    includeTemporalTags: true,
+    nowMs,
   });
+  const scopedXml = scopedDetailed.xml;
+
+  // PIN Engram temporal existence anchor + 1-hop spreading activation:
+  // lazily backfill existing local history once if empty (0 network calls),
+  // ground exact wall-clock year + worldline head, reinforce co-activation
+  // (LTP), and surface non-redundant associative synapses in owner sessions.
+  let temporalAnchorXml = '';
+  let engramAssocXml = '';
+  try {
+    const engramStore: EngramStore = createEngramStore(paths);
+    const chainHistory = createChainHistoryStore(paths);
+    await backfillEngramGraph({
+      engramStore,
+      memoryStore: memory,
+      dreamStore: dream,
+      chainHistoryStore: chainHistory,
+      nowMs,
+    });
+    const worldline = await engramStore.getWorldlineSummary();
+    const latestWrite = (await chainHistory.searchWrites({ limit: 1 }))[0] ?? null;
+    temporalAnchorXml = buildTemporalExistenceAnchorBlock({
+      nowMs,
+      worldline,
+      latestChainPin: latestWrite
+        ? { pinId: latestWrite.pinId, occurredAtMs: latestWrite.occurredAtMs, path: latestWrite.path }
+        : null,
+      chainPolicy: policy.engramChainPolicy,
+    });
+
+    if (scopedDetailed.injectedIds.length > 0) {
+      const entryById = new Map(
+        [...ownerEntries, ...contactEntries, ...conversationEntries].map((e) => [e.id, e]),
+      );
+      const existingNodes = await engramStore.listNodesBySourceRefs('user_memory', scopedDetailed.injectedIds);
+      const nodeByMemId = new Map(existingNodes.map((n) => [n.sourceRefId ?? '', n]));
+      const seedNodeIds: string[] = [];
+      for (const id of scopedDetailed.injectedIds) {
+        let node = nodeByMemId.get(id);
+        if (!node) {
+          const entry = entryById.get(id);
+          if (entry?.text?.trim()) {
+            const nodeKind = entry.usageClass === 'value_boundary'
+              ? 'value_boundary'
+              : entry.usageClass === 'work_review'
+                ? 'work_review'
+                : entry.usageClass === 'self_identity'
+                  ? 'self_identity'
+                  : 'long_term_memory';
+            node = await engramStore.upsertNode({
+              nodeKind,
+              memoryLayer: nodeKind === 'long_term_memory' ? 'long_term' : 'deep',
+              sourceRefType: 'user_memory',
+              sourceRefId: id,
+              title: entry.text.slice(0, 80),
+              contentSummary: entry.text,
+              occurredAtMs: entry.updatedAt || entry.createdAt || nowMs,
+            });
+          }
+        }
+        if (node) seedNodeIds.push(node.id);
+      }
+      if (seedNodeIds.length > 0) {
+        await engramStore.reinforceCoActivation(seedNodeIds, nowMs);
+        if (resolution.ownerReadPolicy === 'all') {
+          const neighbors = await engramStore.spreadActivation(seedNodeIds, {
+            limit: 5,
+            minWeight: 0.3,
+            nowMs,
+          });
+          engramAssocXml = buildEngramAssociationBlock(neighbors, { nowMs });
+        }
+      }
+    }
+  } catch {
+    // Engram enrichment is best-effort and never breaks memory blocks.
+  }
 
   // The experience hot layer describes the bot itself (self-identity, its
   // self-distilled conduct rules, its dream-written work reviews, its recent
@@ -224,7 +310,9 @@ export async function buildMemoryBlocksForRequest(
   }
 
   return {
-    xml: [scopedXml, experienceXml, knowledgeXml, knowledgeBasesXml, cognitionXml].filter(Boolean).join('\n\n'),
+    xml: [temporalAnchorXml, scopedXml, engramAssocXml, experienceXml, knowledgeXml, knowledgeBasesXml, cognitionXml]
+      .filter(Boolean)
+      .join('\n\n'),
     policy,
     resolution,
   };

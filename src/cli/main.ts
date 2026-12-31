@@ -32,6 +32,7 @@ import { runGroupTaskCommand } from './commands/grouptask';
 import { runMetaTaskCommand } from './commands/metatask';
 import { runConversationsCommand } from './commands/conversations';
 import { runMemoryCommand } from './commands/memory';
+import { runEngramCommand } from './commands/engram';
 import { runChainhistoryCommand } from './commands/chainhistory';
 import { runDreamCommand } from './commands/dream';
 import { runSurfCommand } from './commands/surf';
@@ -192,6 +193,9 @@ export async function runCli(argv: string[], cliContext: CliContext = {}): Promi
           break;
         case 'memory':
           result = await runMemoryCommand(rest, context);
+          break;
+        case 'engram':
+          result = await runEngramCommand(rest, context);
           break;
         case 'chainhistory':
           result = await runChainhistoryCommand(rest, context);

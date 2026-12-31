@@ -2,8 +2,10 @@
 // src/main/memory/memoryPromptBlocks.ts. Pure keyword scoring + recency —
 // no embeddings anywhere, by design.
 import { isLocalMemoryChannel } from './memoryScope';
+import { formatMemoryTemporalTag } from './engramCognition';
 
 export interface MemoryPromptEntryLike {
+  id?: string;
   text: string;
   usageClass?: string | null;
   visibility?: string | null;
@@ -62,6 +64,8 @@ export interface RankScopedMemoryEntriesInput {
 
 export interface BuildScopedMemoryPromptBlocksInput extends RankScopedMemoryEntriesInput {
   channel?: string | null;
+  includeTemporalTags?: boolean;
+  nowMs?: number;
 }
 
 function normalizePromptText(value?: string | null): string {
@@ -220,26 +224,61 @@ export function rankScopedMemoryEntries(input: RankScopedMemoryEntriesInput): Ra
   ];
 }
 
-function renderPromptBlock(tagName: string, entries: RankedScopedMemoryEntry[]): string {
+function renderPromptBlock(
+  tagName: string,
+  entries: RankedScopedMemoryEntry[],
+  options?: { includeTemporalTags?: boolean; nowMs?: number },
+): string {
   if (entries.length === 0) {
     return '';
   }
-  const lines = entries.map((entry) => `- ${escapeXml(entry.text)}`);
+  const lines = entries.map((entry) => {
+    const tag = options?.includeTemporalTags
+      ? formatMemoryTemporalTag(entry.updatedAt, options.nowMs)
+      : '';
+    return `- ${tag ? `${tag} ` : ''}${escapeXml(entry.text)}`;
+  });
   return `<${tagName}>\n${lines.join('\n')}\n</${tagName}>`;
 }
 
-export function buildScopedMemoryPromptBlocks(input: BuildScopedMemoryPromptBlocksInput): string {
+export function buildScopedMemoryPromptBlocksDetailed(
+  input: BuildScopedMemoryPromptBlocksInput,
+): { xml: string; injectedIds: string[] } {
   const selection = selectScopedMemoryPromptEntries({
     ...input,
     requestChannel: input.channel ?? input.requestChannel,
   });
 
-  return [
-    renderPromptBlock('ownerMemories', selection.ownerMemories),
-    renderPromptBlock('contactMemories', selection.contactMemories),
-    renderPromptBlock('conversationMemories', selection.conversationMemories),
-    renderPromptBlock('ownerOperationalPreferences', selection.ownerOperationalPreferences),
+  const renderOpts = {
+    includeTemporalTags: input.includeTemporalTags === true,
+    nowMs: input.nowMs,
+  };
+  const xml = [
+    renderPromptBlock('ownerMemories', selection.ownerMemories, renderOpts),
+    renderPromptBlock('contactMemories', selection.contactMemories, renderOpts),
+    renderPromptBlock('conversationMemories', selection.conversationMemories, renderOpts),
+    renderPromptBlock('ownerOperationalPreferences', selection.ownerOperationalPreferences, renderOpts),
   ]
     .filter(Boolean)
     .join('\n');
+
+  const seen = new Set<string>();
+  const injectedIds: string[] = [];
+  for (const entry of [
+    ...selection.ownerMemories,
+    ...selection.contactMemories,
+    ...selection.conversationMemories,
+    ...selection.ownerOperationalPreferences,
+  ]) {
+    const id = typeof entry.id === 'string' ? entry.id : '';
+    if (id && !seen.has(id)) {
+      seen.add(id);
+      injectedIds.push(id);
+    }
+  }
+  return { xml, injectedIds };
+}
+
+export function buildScopedMemoryPromptBlocks(input: BuildScopedMemoryPromptBlocksInput): string {
+  return buildScopedMemoryPromptBlocksDetailed(input).xml;
 }

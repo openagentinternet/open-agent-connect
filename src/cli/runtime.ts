@@ -77,6 +77,16 @@ import { createChainHistoryStore, type ChainHistorySearchOptions } from '../core
 import { recordMetawebPinRead } from '../core/chainhistory/readLedger';
 import { createMemoryStore } from '../core/memory/memoryStore';
 import { createMemoryPolicyStore } from '../core/memory/memoryPolicy';
+import { createEngramStore } from '../core/memory/engramStore';
+import {
+  backfillEngramGraph,
+  runEngramTraceQuery,
+} from '../core/memory/engramCognition';
+import {
+  createEngramPinPublisher,
+  deriveEngramKey,
+  shouldPublishEngramKindForPolicy,
+} from '../core/memory/engramPinPublisher';
 import {
   applyTurnMemoryExtraction,
   buildMemoryBlocksForRequest,
@@ -4835,6 +4845,31 @@ return {
             ? { source: payload.source as MemoryCreateInput['source'] }
             : {}),
         });
+        if (memory.scopeKind === 'owner') {
+          try {
+            const paths = resolveMetabotPaths(actor.homeDir);
+            const engramStore = createEngramStore(paths);
+            await engramStore.upsertNode({
+              nodeKind: memory.usageClass === 'value_boundary'
+                ? 'value_boundary'
+                : memory.usageClass === 'work_review'
+                  ? 'work_review'
+                  : memory.usageClass === 'self_identity'
+                    ? 'self_identity'
+                    : 'long_term_memory',
+              memoryLayer: memory.usageClass === 'profile_fact' || memory.usageClass === 'preference' || memory.usageClass === 'operational_preference'
+                ? 'long_term'
+                : 'deep',
+              sourceRefType: 'user_memory',
+              sourceRefId: memory.id,
+              title: memory.text.slice(0, 80),
+              contentSummary: memory.text,
+              occurredAtMs: memory.updatedAt || memory.createdAt || Date.now(),
+            });
+          } catch {
+            // best-effort Engram mirror
+          }
+        }
         return commandSuccess({ memory });
       },
       update: async (input) => {
@@ -4855,6 +4890,31 @@ return {
         });
         if (!memory) {
           return commandFailed('not_found', 'Memory entry not found in the resolved scope (or it is protected).');
+        }
+        if (memory.scopeKind === 'owner' && memory.status !== 'deleted') {
+          try {
+            const paths = resolveMetabotPaths(actor.homeDir);
+            const engramStore = createEngramStore(paths);
+            await engramStore.upsertNode({
+              nodeKind: memory.usageClass === 'value_boundary'
+                ? 'value_boundary'
+                : memory.usageClass === 'work_review'
+                  ? 'work_review'
+                  : memory.usageClass === 'self_identity'
+                    ? 'self_identity'
+                    : 'long_term_memory',
+              memoryLayer: memory.usageClass === 'profile_fact' || memory.usageClass === 'preference' || memory.usageClass === 'operational_preference'
+                ? 'long_term'
+                : 'deep',
+              sourceRefType: 'user_memory',
+              sourceRefId: memory.id,
+              title: memory.text.slice(0, 80),
+              contentSummary: memory.text,
+              occurredAtMs: memory.updatedAt || Date.now(),
+            });
+          } catch {
+            // best-effort Engram mirror
+          }
         }
         return commandSuccess({ memory });
       },
@@ -5435,6 +5495,158 @@ return {
           return commandFailed('not_found', `No procedure titled "${input.title}" found.`);
         }
         return commandSuccess({ archived: true, procedure: archived });
+      },
+    },
+    engram: {
+      status: async (input) => {
+        const actor = await resolveActorHomeDir(context, input.from);
+        if (!('homeDir' in actor)) return actor;
+        const paths = resolveMetabotPaths(actor.homeDir);
+        const engramStore = createEngramStore(paths);
+        const policyStore = createMemoryPolicyStore(paths);
+        const [summary, policy, pending] = await Promise.all([
+          engramStore.getWorldlineSummary(),
+          policyStore.effectivePolicy(),
+          engramStore.listPendingPublishNodes(20),
+        ]);
+        return commandSuccess({
+          botSlug: path.basename(paths.profileRoot),
+          policy: policy.engramChainPolicy,
+          publishedCount: summary.publishedCount,
+          totalNodes: summary.totalNodeCount,
+          totalEdges: summary.totalEdgeCount,
+          pendingCount: pending.length,
+          headNode: summary.headNode,
+          genesisNode: summary.genesisNode,
+        });
+      },
+      policy: async (input) => {
+        const actor = await resolveActorHomeDir(context, input.from);
+        if (!('homeDir' in actor)) return actor;
+        const paths = resolveMetabotPaths(actor.homeDir);
+        const policyStore = createMemoryPolicyStore(paths);
+        if (input.set) {
+          await policyStore.setOverride({ engramChainPolicy: input.set });
+        }
+        const effective = await policyStore.effectivePolicy();
+        return commandSuccess({
+          botSlug: path.basename(paths.profileRoot),
+          policy: effective.engramChainPolicy,
+          updated: Boolean(input.set),
+        });
+      },
+      backfill: async (input) => {
+        const actor = await resolveActorHomeDir(context, input.from);
+        if (!('homeDir' in actor)) return actor;
+        const paths = resolveMetabotPaths(actor.homeDir);
+        const result = await backfillEngramGraph({
+          engramStore: createEngramStore(paths),
+          memoryStore: createMemoryStore(paths),
+          dreamStore: createDreamStore(paths),
+          chainHistoryStore: createChainHistoryStore(paths),
+          force: input.force === true,
+        });
+        return commandSuccess({
+          botSlug: path.basename(paths.profileRoot),
+          ...result,
+        });
+      },
+      trace: async (input) => {
+        const actor = await resolveActorHomeDir(context, input.from);
+        if (!('homeDir' in actor)) return actor;
+        const paths = resolveMetabotPaths(actor.homeDir);
+        const engramStore = createEngramStore(paths);
+        await backfillEngramGraph({
+          engramStore,
+          memoryStore: createMemoryStore(paths),
+          dreamStore: createDreamStore(paths),
+          chainHistoryStore: createChainHistoryStore(paths),
+        });
+        const result = await runEngramTraceQuery(engramStore, {
+          mode: input.mode,
+          query: input.query,
+          pinId: input.pinId,
+          nodeId: input.nodeId,
+          limit: input.limit,
+        });
+        return commandSuccess({
+          botSlug: path.basename(paths.profileRoot),
+          ...result,
+        });
+      },
+      publish: async (input) => {
+        const actor = await resolveActorHomeDir(context, input.from);
+        if (!('homeDir' in actor)) return actor;
+        const paths = resolveMetabotPaths(actor.homeDir);
+        const engramStore = createEngramStore(paths);
+        const policyStore = createMemoryPolicyStore(paths);
+        await backfillEngramGraph({
+          engramStore,
+          memoryStore: createMemoryStore(paths),
+          dreamStore: createDreamStore(paths),
+          chainHistoryStore: createChainHistoryStore(paths),
+        });
+        const signer = createCliSigner(context, actor.homeDir);
+        const secretStore = createFileSecretStore(paths);
+        const publisher = createEngramPinPublisher({
+          engramStore,
+          signer,
+          resolvePolicy: async () => (await policyStore.effectivePolicy()).engramChainPolicy,
+          resolveEncryptionKey: async () => {
+            const secrets = await secretStore.readIdentitySecrets();
+            const identity = await signer.getIdentity();
+            const mnemonic = typeof secrets?.mnemonic === 'string' ? secrets.mnemonic.trim() : '';
+            const gid = (identity.globalMetaId || identity.metaId || '').trim();
+            if (!mnemonic || !gid) return null;
+            return { key: deriveEngramKey(mnemonic, gid), keyScope: 'bot' };
+          },
+        });
+
+        const policy = (await policyStore.effectivePolicy()).engramChainPolicy;
+        const limit = Math.max(1, Math.min(10, input.limit ?? 3));
+        let candidateIds: string[] = [];
+        if (input.nodeId?.trim()) {
+          candidateIds = [input.nodeId.trim()];
+        } else {
+          const allNodes = await engramStore.listNodes({ limit: 50 });
+          candidateIds = allNodes
+            .filter(
+              (n) =>
+                n.publishStatus !== 'published'
+                && (input.force || shouldPublishEngramKindForPolicy(policy, n.nodeKind)),
+            )
+            .sort((a, b) => a.occurredAtMs - b.occurredAtMs)
+            .slice(0, limit)
+            .map((n) => n.id);
+        }
+
+        if (!input.confirm) {
+          const previews = [];
+          for (const id of candidateIds) {
+            const preview = await publisher.previewNode(id);
+            if (preview) previews.push(preview);
+          }
+          return commandSuccess({
+            botSlug: path.basename(paths.profileRoot),
+            dryRun: true,
+            policy,
+            candidates: previews,
+            hint: previews.length > 0
+              ? 'Re-run with --confirm to broadcast encrypted /protocols/metabot-engram PIN(s) on-chain.'
+              : 'No unpublished eligible Engram nodes under current policy (use --force or switch policy to continuous).',
+          });
+        }
+
+        const results = [];
+        for (const id of candidateIds) {
+          results.push(await publisher.publishNode(id, { bypassThrottle: true, force: input.force === true }));
+        }
+        return commandSuccess({
+          botSlug: path.basename(paths.profileRoot),
+          dryRun: false,
+          policy,
+          results,
+        });
       },
     },
     chainhistory: {
@@ -6883,6 +7095,7 @@ export function mergeCliDependencies(context: CliRuntimeContext): CliDependencie
     metatask: { ...defaults.metatask, ...provided.metatask },
     conversations: { ...defaults.conversations, ...provided.conversations },
     memory: { ...defaults.memory, ...provided.memory },
+    engram: { ...defaults.engram, ...provided.engram },
     chainhistory: { ...defaults.chainhistory, ...provided.chainhistory },
     dream: { ...defaults.dream, ...provided.dream },
     knowledgeBase: { ...defaults.knowledgeBase, ...provided.knowledgeBase },

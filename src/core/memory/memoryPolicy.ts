@@ -13,7 +13,24 @@ import {
   type MemoryHygieneConfig,
 } from './memoryHygienePolicy';
 import { clampMemoryPromptMaxChars } from './memoryPromptBlocks';
-import type { MemoryEffectivePolicy, MemoryPolicy, MemoryPolicyUpdates } from './memoryTypes';
+import type {
+  EngramChainPolicy,
+  MemoryEffectivePolicy,
+  MemoryPolicy,
+  MemoryPolicyUpdates,
+} from './memoryTypes';
+
+const DEFAULT_ENGRAM_CHAIN_POLICY: EngramChainPolicy = 'standard';
+
+export function normalizeEngramChainPolicy(value: unknown): EngramChainPolicy {
+  if (typeof value === 'string') {
+    const norm = value.trim().toLowerCase();
+    if (norm === 'off' || norm === 'standard' || norm === 'continuous') {
+      return norm;
+    }
+  }
+  return DEFAULT_ENGRAM_CHAIN_POLICY;
+}
 
 const DEFAULT_MEMORY_ENABLED = true;
 const DEFAULT_MEMORY_IMPLICIT_UPDATE_ENABLED = true;
@@ -52,6 +69,7 @@ function defaultPolicy(): Omit<MemoryPolicy, 'updatedAt'> {
     memoryUserMemoriesMaxItems: DEFAULT_MEMORY_USER_MEMORIES_MAX_ITEMS,
     dreamEnabled: true,
     hygieneEnabled: true,
+    engramChainPolicy: DEFAULT_ENGRAM_CHAIN_POLICY,
   };
 }
 
@@ -84,6 +102,9 @@ function normalizePolicyFile(value: unknown): (Partial<MemoryPolicyUpdates> & { 
   }
   if (typeof record.dreamEnabled === 'boolean') out.dreamEnabled = record.dreamEnabled;
   if (typeof record.hygieneEnabled === 'boolean') out.hygieneEnabled = record.hygieneEnabled;
+  if (record.engramChainPolicy !== undefined) {
+    out.engramChainPolicy = normalizeEngramChainPolicy(record.engramChainPolicy);
+  }
   if (record.hygiene !== undefined) out.hygiene = normalizeHygieneObject(record.hygiene);
   if (typeof record.updatedAt === 'number' && Number.isFinite(record.updatedAt)) {
     out.updatedAt = record.updatedAt;
@@ -158,6 +179,7 @@ export function createMemoryPolicyStore(paths: MetabotPaths): MemoryPolicyStore 
         ),
         dreamEnabled: normalizeBoolean(normalized.dreamEnabled, defaults.dreamEnabled),
         hygieneEnabled: normalizeBoolean(normalized.hygieneEnabled, defaults.hygieneEnabled),
+        engramChainPolicy: normalizeEngramChainPolicy(normalized.engramChainPolicy),
         updatedAt: normalized.updatedAt,
       };
     },
@@ -190,6 +212,7 @@ export function createMemoryPolicyStore(paths: MetabotPaths): MemoryPolicyStore 
         memoryPromptMaxChars: clampMemoryPromptMaxChars(override.memoryPromptMaxChars ?? Number.NaN),
         dreamEnabled: normalizeBoolean(override.dreamEnabled, defaults.dreamEnabled),
         hygieneEnabled: normalizeBoolean(override.hygieneEnabled, defaults.hygieneEnabled),
+        engramChainPolicy: normalizeEngramChainPolicy(override.engramChainPolicy),
         source: hasOverride ? 'profile' : 'default',
       };
     },

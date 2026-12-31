@@ -29,6 +29,8 @@ import {
   type DreamOutput,
 } from './dreamPrompt';
 import { createDreamStore, hashDreamFragmentContent, type DreamRun, type DreamStore } from './dreamStore';
+import { createEngramStore } from './engramStore';
+import { weaveDreamEngrams } from './engramCognition';
 import { createCapabilityStore, type CapabilityStore } from './capabilityStore';
 import { harvestDreamDayExperiences } from './experienceHarvest';
 import { createExperienceStore, type ExperienceStore } from './experienceStore';
@@ -552,8 +554,9 @@ export async function commitDream(
   await memoryStore.softDeleteDreamMemoriesForDate(date);
 
   let importantWritten = 0;
+  const wovenImportant: Array<{ memoryId?: string | null; text: string }> = [];
   for (const text of new Set(output.importantMemories)) {
-    await memoryStore.create({
+    const created = await memoryStore.create({
       text,
       scopeKind: 'owner',
       scopeKey: 'owner:self',
@@ -563,16 +566,18 @@ export async function commitDream(
       forceNew: true,
       source: { sourceType: 'dream', sourceChannel: 'dream', dreamDate: date },
     });
+    wovenImportant.push({ memoryId: created.id, text });
     importantWritten += 1;
   }
 
   let lessonsWritten = 0;
+  const wovenLessons: Array<{ memoryId?: string | null; text: string; source?: string | null }> = [];
   const seenLessons = new Set<string>();
   for (const lesson of output.valueLessons) {
     const text = lesson.source ? `${lesson.rule}(源自:${lesson.source})` : lesson.rule;
     if (seenLessons.has(text)) continue;
     seenLessons.add(text);
-    await memoryStore.create({
+    const created = await memoryStore.create({
       text,
       scopeKind: 'owner',
       scopeKey: 'owner:self',
@@ -582,6 +587,7 @@ export async function commitDream(
       forceNew: true,
       source: { sourceType: 'dream', sourceChannel: 'dream', dreamDate: date },
     });
+    wovenLessons.push({ memoryId: created.id, text, source: lesson.source ?? null });
     lessonsWritten += 1;
   }
 
@@ -719,6 +725,38 @@ export async function commitDream(
     } catch {
       // capability draft persistence failure keeps the dream result intact
     }
+  }
+
+  // Weave tonight's dream consolidation, distilled memories, self-identity
+  // evolution, and chain citations into the Engram synaptic graph (best-effort).
+  try {
+    const engramStore = createEngramStore(paths);
+    await weaveDreamEngrams({
+      store: engramStore,
+      date,
+      dailySummary: output.dailySummary,
+      importantMemories: wovenImportant,
+      valueLessons: wovenLessons,
+      workReviews: output.workReviews.map((r) => ({
+        text: `${r.subject} (${r.evaluation})${r.note ? `: ${r.note}` : ''}`,
+        note: r.note ?? null,
+      })),
+      selfIdentity: identityUpdated ? output.selfIdentity : null,
+      chainWrites: (activity.chainWrites ?? []).map((w) => ({
+        pinId: w.pinId,
+        path: w.path,
+        summary: w.summary,
+        occurredAtMs: w.occurredAtMs,
+      })),
+      chainReads: (activity.chainReads ?? []).map((r) => ({
+        pinId: r.pinId,
+        title: r.title,
+        summary: r.summary,
+        occurredAtMs: r.lastReadAtMs,
+      })),
+    });
+  } catch {
+    // Engram weaving must never fail a dream commit.
   }
 
   await dreamStore.finishRun(date, 'completed');
