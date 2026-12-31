@@ -4317,8 +4317,33 @@ return {
           },
         );
       },
-      who: async () => {
+      who: async (input) => {
         const systemHomeDir = normalizeSystemHomeDir(context.env, context.cwd);
+        const requestedFrom = normalizeEnvText(input?.from);
+        const profiles = await listIdentityProfiles(systemHomeDir);
+
+        if (requestedFrom) {
+          const resolved = resolveProfileNameMatch(requestedFrom, profiles);
+          if (resolved.status === 'not_found') {
+            return commandFailed('profile_not_found', resolved.message);
+          }
+          if (resolved.status === 'ambiguous') {
+            return commandFailed('identity_profile_ambiguous', resolved.message);
+          }
+          const targetProfile = resolved.match;
+          return commandSuccess({
+            activeHomeDir: targetProfile.homeDir,
+            systemHomeDir,
+            identity: {
+              name: targetProfile.name,
+              slug: targetProfile.slug,
+              aliases: targetProfile.aliases,
+              globalMetaId: targetProfile.globalMetaId,
+              mvcAddress: targetProfile.mvcAddress,
+            },
+          });
+        }
+
         const twinHomeDir = await resolveTwinHomeDir(systemHomeDir);
         if (!twinHomeDir) {
           return commandFailed(
@@ -4327,7 +4352,6 @@ return {
           );
         }
 
-        const profiles = await listIdentityProfiles(systemHomeDir);
         const twinProfile = profiles.find((profile) => profile.homeDir === twinHomeDir);
         if (!twinProfile) {
           return commandFailed(

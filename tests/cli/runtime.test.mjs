@@ -1099,6 +1099,19 @@ test('identity list/who resolve the twin bot home as the default across register
   assert.equal(whoCharles.payload.ok, true);
   assert.equal(whoCharles.payload.data.identity.name, 'Charles');
   assert.equal(whoCharles.payload.data.activeHomeDir, charlesHome);
+
+  // Explicit --from targets a non-Twin local profile without changing the global Twin.
+  const whoBobExplicit = await runCommandWithEnv(systemHome, ['identity', 'who', '--from', 'bob'], commonEnv);
+  assert.equal(whoBobExplicit.exitCode, 0);
+  assert.equal(whoBobExplicit.payload.ok, true);
+  assert.equal(whoBobExplicit.payload.data.identity.name, 'Bob');
+  assert.equal(whoBobExplicit.payload.data.identity.slug, 'bob');
+  assert.equal(whoBobExplicit.payload.data.activeHomeDir, bobHome);
+
+  const whoMissing = await runCommandWithEnv(systemHome, ['identity', 'who', '--from', 'no-such-bot'], commonEnv);
+  assert.equal(whoMissing.exitCode, 1);
+  assert.equal(whoMissing.payload.ok, false);
+  assert.equal(whoMissing.payload.code, 'profile_not_found');
 });
 
 test('identity assign fails as an unknown subcommand', async () => {

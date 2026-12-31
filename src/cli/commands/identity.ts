@@ -1,5 +1,5 @@
 import { commandFailed, type MetabotCommandResult } from '../../core/contracts/commandResult';
-import { commandMissingFlag, commandUnknownSubcommand, readFlagValue, redactSensitiveArgs } from './helpers';
+import { commandMissingFlag, commandUnknownSubcommand, readFlagValue, readFromFlag, redactSensitiveArgs } from './helpers';
 import type { CliRuntimeContext } from '../types';
 
 export async function runIdentityCommand(args: string[], context: CliRuntimeContext): Promise<MetabotCommandResult<unknown>> {
@@ -26,6 +26,13 @@ export async function runIdentityCommand(args: string[], context: CliRuntimeCont
     const handler = context.dependencies.identity?.who;
     if (!handler) {
       return commandFailed('not_implemented', 'Identity who handler is not configured.');
+    }
+    if (args.includes('--from')) {
+      const from = readFromFlag(args);
+      if (!from || from.startsWith('--')) {
+        return commandMissingFlag('--from');
+      }
+      return handler({ from });
     }
     return handler();
   }
