@@ -104,7 +104,7 @@ export interface CliDependencies {
   };
   identity?: {
     create?: (input: { name: string; host?: string }) => Awaitable<MetabotCommandResult<unknown>>;
-    who?: () => Awaitable<MetabotCommandResult<unknown>>;
+    who?: (input?: { from?: string }) => Awaitable<MetabotCommandResult<unknown>>;
     list?: () => Awaitable<MetabotCommandResult<unknown>>;
   };
   user?: {

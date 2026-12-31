@@ -1159,8 +1159,8 @@ const COMMAND_HELP_SPECS: CommandHelpSpec[] = [
   },
   {
     commandPath: ['identity', 'who'],
-    summary: 'Show the current Twin Bot identity and its home directory.',
-    usage: 'metabot identity who',
+    summary: 'Show a local MetaBot identity and its home directory (defaults to the Twin Bot).',
+    usage: 'metabot identity who [--from <bot-slug>]',
     successFields: [
       'activeHomeDir',
       'systemHomeDir',
@@ -1169,9 +1169,10 @@ const COMMAND_HELP_SPECS: CommandHelpSpec[] = [
       'identity.mvcAddress',
     ],
     failureSemantics: [
-      'Fails when no Twin Bot is initialized.',
+      'Fails when no Twin Bot is initialized and --from is omitted.',
+      'Fails with profile_not_found or identity_profile_ambiguous when --from does not resolve to one local MetaBot.',
     ],
-    optionalFlags: [HELP_JSON_FLAG],
+    optionalFlags: [FROM_BOT_FLAG, HELP_JSON_FLAG],
   },
   {
     commandPath: ['identity', 'list'],

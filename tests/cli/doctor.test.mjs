@@ -98,13 +98,13 @@ function createHarness(options = {}) {
               globalMetaId: 'gm-alice',
             });
           },
-          who: async () => {
-            calls.identityWho.push({ command: 'who' });
+          who: async (input) => {
+            calls.identityWho.push(input ? { command: 'who', from: input.from } : { command: 'who' });
             return commandSuccess({
-              activeHomeDir: '/tmp/home-a',
+              activeHomeDir: input?.from ? `/tmp/home-${input.from}` : '/tmp/home-a',
               identity: {
-                name: 'Alice',
-                globalMetaId: 'gm-alice',
+                name: input?.from ? input.from : 'Alice',
+                globalMetaId: input?.from ? `gm-${input.from}` : 'gm-alice',
               },
             });
           },
@@ -277,6 +277,20 @@ test('runCli dispatches `metabot identity who` and returns the active identity e
       },
     },
   });
+});
+
+test('runCli dispatches `metabot identity who --from <slug>` and rejects bare `--from`', async () => {
+  const harness = createHarness();
+  const exitCode = await runCli(['identity', 'who', '--from', 'cd-bot'], harness.context);
+
+  assert.equal(exitCode, 0);
+  assert.deepEqual(harness.calls.identityWho, [{ command: 'who', from: 'cd-bot' }]);
+  assert.equal(parseLastJson(harness.stdout).data.identity.name, 'cd-bot');
+
+  const missingHarness = createHarness();
+  const missingExitCode = await runCli(['identity', 'who', '--from'], missingHarness.context);
+  assert.equal(missingExitCode, 1);
+  assert.equal(parseLastJson(missingHarness.stdout).code, 'missing_flag');
 });
 
 test('runCli dispatches `metabot identity list` and returns known local profiles', async () => {
