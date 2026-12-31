@@ -1,12 +1,13 @@
+export type HostPersonaHost = 'codex' | 'antigravity';
 export type HostPersonaProjectionState = 'unbound' | 'current' | 'stale' | 'conflict';
 export interface HostPersonaProjectionInput {
     systemHomeDir: string;
-    host: 'codex';
+    host: HostPersonaHost;
     from?: string;
     env?: NodeJS.ProcessEnv;
 }
 export interface HostPersonaProjectionResult {
-    host: 'codex';
+    host: HostPersonaHost;
     profile: {
         name: string;
         slug: string;

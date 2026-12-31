@@ -5,14 +5,15 @@ import { commandMissingFlag, commandUnknownSubcommand, readFlagValue, redactSens
 import type { CliRuntimeContext } from '../types';
 
 const SUPPORTED_HOSTS: ConcreteSkillHost[] = [...SUPPORTED_PLATFORM_IDS];
-const SUPPORTED_PERSONA_HOSTS = ['codex'] as const;
+const SUPPORTED_PERSONA_HOSTS = ['codex', 'antigravity'] as const;
+type PersonaHost = (typeof SUPPORTED_PERSONA_HOSTS)[number];
 
-function readPersonaHost(args: string[]): 'codex' | MetabotCommandResult<unknown> {
+function readPersonaHost(args: string[]): PersonaHost | MetabotCommandResult<unknown> {
   const host = readFlagValue(args, '--host');
   if (!host) {
     return commandMissingFlag('--host');
   }
-  if (host !== 'codex') {
+  if (host !== 'codex' && host !== 'antigravity') {
     return commandFailed(
       'invalid_argument',
       `Unsupported persona --host value: ${host}. Supported values: ${SUPPORTED_PERSONA_HOSTS.join(', ')}.`,
@@ -39,7 +40,7 @@ export async function runHostCommand(args: string[], context: CliRuntimeContext)
     }
 
     const host = readPersonaHost(args);
-    if (host !== 'codex') {
+    if (typeof host !== 'string') {
       return host;
     }
     return handler({ host, from: readFlagValue(args, '--from') ?? undefined });
