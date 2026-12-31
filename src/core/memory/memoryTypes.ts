@@ -13,6 +13,7 @@ import type { MemoryGuardLevel } from './memoryExtractor';
 import type { MemoryTurnExtractionChange } from './memoryTurnExtraction';
 
 export type MemoryEntryStatus = 'created' | 'stale' | 'deleted';
+export type EngramChainPolicy = 'off' | 'standard' | 'continuous';
 
 export interface MemoryEntrySource {
   id: string;
@@ -137,6 +138,8 @@ export interface MemoryPolicy {
   dreamEnabled: boolean;
   /** Memory-hygiene master switch; join `dreamEnabled` as a per-Bot policy flag. */
   hygieneEnabled: boolean;
+  /** On-chain PIN Engram persistence density ('off' | 'standard' | 'continuous'). */
+  engramChainPolicy: EngramChainPolicy;
   updatedAt: number;
 }
 
@@ -151,6 +154,8 @@ export interface MemoryEffectivePolicy {
   dreamEnabled: boolean;
   /** Memory-hygiene master switch; join `dreamEnabled` as a per-Bot policy flag. */
   hygieneEnabled: boolean;
+  /** On-chain PIN Engram persistence density ('off' | 'standard' | 'continuous'). */
+  engramChainPolicy: EngramChainPolicy;
   source: 'default' | 'config' | 'profile';
 }
 
@@ -164,6 +169,7 @@ export interface MemoryPolicyUpdates extends Partial<Pick<
   | 'memoryPromptMaxChars'
   | 'dreamEnabled'
   | 'hygieneEnabled'
+  | 'engramChainPolicy'
 >> {
   /** Hygiene threshold overrides (`.runtime/memory/policy.json` → `hygiene` object). */
   hygiene?: Record<string, unknown>;

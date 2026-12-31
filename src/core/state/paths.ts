@@ -51,6 +51,7 @@ export interface MetabotPaths {
   memorySelfIdentityPath: string;
   memoryRoot: string;
   memoryMemoriesPath: string;
+  memoryEngramsPath: string;
   memoryKnowledgePath: string;
   memoryImpressionsPath: string;
   memoryExperiencePath: string;
@@ -255,6 +256,7 @@ function buildMetabotPaths(input: {
     memorySelfIdentityPath: path.join(input.profileRoot, 'memory', 'self-identity.md'),
     memoryRoot,
     memoryMemoriesPath: path.join(memoryRoot, 'memories.json'),
+    memoryEngramsPath: path.join(memoryRoot, 'engrams.json'),
     memoryKnowledgePath: path.join(memoryRoot, 'knowledge.json'),
     memoryImpressionsPath: path.join(memoryRoot, 'impressions.json'),
     memoryExperiencePath: path.join(memoryRoot, 'experience.json'),

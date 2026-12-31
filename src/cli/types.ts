@@ -2,6 +2,8 @@ import { promises as fs } from 'node:fs';
 import type { Readable } from 'node:stream';
 import type { MetabotCommandResult } from '../core/contracts/commandResult';
 import type { ChainHistoryKind, RecordChainReadInput } from '../core/chainhistory/types';
+import type { EngramTraceMode } from '../core/memory/engramCognition';
+import type { EngramChainPolicy } from '../core/memory/memoryTypes';
 import type { ConcreteSkillHost, SkillRenderFormat } from '../core/skills/skillContractTypes';
 import type { SystemHost } from '../core/system/types';
 import type { ScheduleChannel, ScheduleRunExecutor, ScheduleSpec } from '../core/schedule/store';
@@ -363,6 +365,26 @@ export interface CliDependencies {
     procedureRecall?: (input: { from?: string; query: string; limit?: number }) => Awaitable<MetabotCommandResult<unknown>>;
     procedureSave?: (input: { from?: string; payload: Record<string, unknown> }) => Awaitable<MetabotCommandResult<unknown>>;
     procedureArchive?: (input: { from?: string; title: string }) => Awaitable<MetabotCommandResult<unknown>>;
+  };
+  engram?: {
+    status?: (input: { from?: string }) => Awaitable<MetabotCommandResult<unknown>>;
+    policy?: (input: { from?: string; set?: EngramChainPolicy }) => Awaitable<MetabotCommandResult<unknown>>;
+    backfill?: (input: { from?: string; force?: boolean }) => Awaitable<MetabotCommandResult<unknown>>;
+    trace?: (input: {
+      from?: string;
+      mode?: EngramTraceMode;
+      query?: string;
+      pinId?: string;
+      nodeId?: string;
+      limit?: number;
+    }) => Awaitable<MetabotCommandResult<unknown>>;
+    publish?: (input: {
+      from?: string;
+      nodeId?: string;
+      limit?: number;
+      confirm?: boolean;
+      force?: boolean;
+    }) => Awaitable<MetabotCommandResult<unknown>>;
   };
   chainhistory?: {
     recordRead?: (input: { from?: string; input: RecordChainReadInput }) => Awaitable<MetabotCommandResult<unknown>>;
