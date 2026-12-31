@@ -70,6 +70,7 @@ var PROVIDER_LOGO_PATHS={
   codebuddy:'/ui/assets/platforms/codebuddy.svg',
   zcode:'/ui/assets/platforms/zcode.svg',
   workbuddy:'/ui/assets/platforms/codebuddy.svg',
+  antigravity:'/ui/assets/platforms/antigravity.svg',
   generic:'/ui/assets/platforms/generic.svg'
 };
 

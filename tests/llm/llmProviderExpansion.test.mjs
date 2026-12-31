@@ -80,6 +80,7 @@ test('supported provider metadata includes all managed host providers and custom
     'codebuddy',
     'zcode',
     'workbuddy',
+    'antigravity',
   ]);
   assert.deepEqual(HOST_SEARCH_ORDER, SUPPORTED_LLM_PROVIDERS);
   assert.equal(HOST_BINARY_MAP.copilot, 'copilot');
@@ -88,10 +89,12 @@ test('supported provider metadata includes all managed host providers and custom
   assert.equal(HOST_BINARY_MAP.codebuddy, 'codebuddy');
   assert.equal(HOST_BINARY_MAP.zcode, 'zcode');
   assert.equal(HOST_BINARY_MAP.workbuddy, 'codebuddy');
+  assert.equal(HOST_BINARY_MAP.antigravity, 'agy');
   assert.equal(PROVIDER_DISPLAY_NAMES.gemini, 'Gemini CLI');
   assert.equal(PROVIDER_DISPLAY_NAMES.codebuddy, 'CodeBuddy');
   assert.equal(PROVIDER_DISPLAY_NAMES.zcode, 'ZCode');
   assert.equal(PROVIDER_DISPLAY_NAMES.workbuddy, 'WorkBuddy');
+  assert.equal(PROVIDER_DISPLAY_NAMES.antigravity, 'Antigravity');
   assert.deepEqual(SUPPORTED_PLATFORM_IDS, [...SUPPORTED_LLM_PROVIDERS, 'dsh', 'grok-bot']);
   assert.deepEqual(getPlatformSearchOrder(), HOST_SEARCH_ORDER);
   assert.deepEqual(getPlatformBinaryMap(), HOST_BINARY_MAP);
@@ -105,12 +108,13 @@ test('supported provider metadata includes all managed host providers and custom
   assert.equal(isLlmProvider('codebuddy'), true);
   assert.equal(isLlmProvider('zcode'), true);
   assert.equal(isLlmProvider('workbuddy'), true);
+  assert.equal(isLlmProvider('antigravity'), true);
   assert.equal(isLlmProvider('dsh'), false);
   assert.equal(isLlmProvider('grok-bot'), false);
 });
 
 test('platform registry defines managed runtime metadata and install skill roots', () => {
-  assert.equal(PLATFORM_DEFINITIONS.length, 16);
+  assert.equal(PLATFORM_DEFINITIONS.length, 17);
   assert.deepEqual(
     PLATFORM_DEFINITIONS.map((platform) => platform.id),
     [...SUPPORTED_LLM_PROVIDERS, 'dsh', 'grok-bot'],
@@ -157,6 +161,11 @@ test('platform registry defines managed runtime metadata and install skill roots
   assert.ok(getInstallSkillRoots().some((root) => root.platformId === 'zcode' && root.path === '~/.zcode/skills'));
   assert.ok(getInstallSkillRoots().some((root) => root.platformId === 'workbuddy' && root.path === '~/.workbuddy/skills'));
   assert.ok(getInstallSkillRoots().some((root) => root.platformId === 'workbuddy' && root.path === '~/.codebuddy/skills'));
+  const antigravity = PLATFORM_DEFINITIONS.find((platform) => platform.id === 'antigravity');
+  assert.equal(antigravity.executor.backendFactoryExport, 'antigravityBackendFactory');
+  assert.deepEqual(antigravity.runtime.binaryNames, ['agy']);
+  assert.ok(getInstallSkillRoots().some((root) => root.platformId === 'antigravity' && root.path === '~/.gemini/config/skills'));
+  assert.ok(getInstallSkillRoots().some((root) => root.platformId === 'antigravity' && root.path === '~/.gemini/antigravity-cli/skills'));
   assert.ok(getInstallSkillRoots().some((root) => root.platformId === 'shared-agents'));
   const dsh = PLATFORM_DEFINITIONS.find((platform) => platform.id === 'dsh');
   assert.ok(dsh);
@@ -255,6 +264,7 @@ test('platform registry assigns provider-specific LLM icons for every managed ru
       codebuddy: '/ui/assets/platforms/codebuddy.svg',
       zcode: '/ui/assets/platforms/zcode.svg',
       workbuddy: '/ui/assets/platforms/codebuddy.svg',
+      antigravity: '/ui/assets/platforms/antigravity.svg',
       dsh: '/ui/assets/platforms/dsh.svg',
       'grok-bot': '/ui/assets/platforms/grok-bot.svg',
     },

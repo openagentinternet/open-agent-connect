@@ -1497,6 +1497,7 @@ test('bot page renders provider-specific LLM icons even when runtime state has s
     codebuddy: '/ui/assets/platforms/codebuddy.svg',
     zcode: '/ui/assets/platforms/zcode.svg',
     workbuddy: '/ui/assets/platforms/codebuddy.svg',
+    antigravity: '/ui/assets/platforms/antigravity.svg',
   };
   const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

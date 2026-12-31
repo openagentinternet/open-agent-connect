@@ -9,6 +9,7 @@ export type {
 } from './types';
 export type { LlmBackend, LlmBackendFactory } from './backends/backend';
 export { LlmExecutor } from './executor';
+export { createAntigravityBackend, antigravityBackendFactory } from './backends/antigravity';
 export { createClaudeBackend, claudeBackendFactory } from './backends/claude';
 export { createCodexBackend, codexBackendFactory } from './backends/codex';
 export { createCodeBuddyBackend, codeBuddyBackendFactory } from './backends/codebuddy';

@@ -5536,6 +5536,26 @@ export function createDefaultMetabotDaemonHandlers(input: {
             from: profile.slug,
             env: input.env ?? process.env,
           });
+      if (profile.botType === 'twin') {
+        const antigravityConfigHome = normalizeText((input.env ?? process.env).ANTIGRAVITY_CONFIG_HOME)
+          || path.join(normalizedSystemHomeDir, '.gemini', 'config');
+        const hasAntigravityConfig = await fs.access(antigravityConfigHome).then(() => true).catch(() => false);
+        if (hasAntigravityConfig) {
+          await (personaConfigured
+            ? bindHostPersonaProjection({
+                systemHomeDir: normalizedSystemHomeDir,
+                host: 'antigravity',
+                from: profile.slug,
+                env: input.env ?? process.env,
+              })
+            : unbindHostPersonaProjection({
+                systemHomeDir: normalizedSystemHomeDir,
+                host: 'antigravity',
+                from: profile.slug,
+                env: input.env ?? process.env,
+              })).catch(() => undefined);
+        }
+      }
       return {
         ok: true,
         ...projection,

@@ -883,15 +883,15 @@ export interface CliDependencies {
             host: ConcreteSkillHost;
         }) => Awaitable<MetabotCommandResult<unknown>>;
         bindPersona?: (input: {
-            host: 'codex';
+            host: 'codex' | 'antigravity';
             from?: string;
         }) => Awaitable<MetabotCommandResult<unknown>>;
         personaStatus?: (input: {
-            host: 'codex';
+            host: 'codex' | 'antigravity';
             from?: string;
         }) => Awaitable<MetabotCommandResult<unknown>>;
         unbindPersona?: (input: {
-            host: 'codex';
+            host: 'codex' | 'antigravity';
             from?: string;
         }) => Awaitable<MetabotCommandResult<unknown>>;
         grokBotBindingStatus?: (input: {

@@ -10,8 +10,10 @@ const require = createRequire(import.meta.url);
 
 const {
   LlmExecutor,
+  antigravityBackendFactory,
   claudeBackendFactory,
   codexBackendFactory,
+  createAntigravityBackend,
   createClaudeBackend,
   createCodexBackend,
   createCopilotBackend,
@@ -709,6 +711,7 @@ test('skill injector resolves provider roots from registry project skill roots',
   assert.equal(resolveProviderSkillRoot('gemini', cwd), path.join(cwd, '.gemini', 'skills'));
   assert.equal(resolveProviderSkillRoot('zcode', cwd), path.join(cwd, '.zcode', 'skills'));
   assert.equal(resolveProviderSkillRoot('workbuddy', cwd), path.join(cwd, '.workbuddy', 'skills'));
+  assert.equal(resolveProviderSkillRoot('antigravity', cwd), path.join(cwd, '.agents', 'skills'));
   assert.equal(resolveProviderSkillRoot('hermes', cwd), path.join(cwd, '.agent_context', 'skills'));
   assert.equal(resolveProviderSkillRoot('cursor', cwd), path.join(cwd, '.agent_context', 'skills'));
   assert.equal(
@@ -2169,6 +2172,105 @@ process.exit(1);
 
   assert.equal(result.status, 'failed');
   assert.match(result.error, /gemini quota exceeded/);
+});
+
+test('Antigravity backend normalizes stream-json init, step_update, tool, and result events and filters blocked args', async () => {
+  const base = await createTempDir();
+  const argsPath = path.join(base, 'args.json');
+  const cwdPath = path.join(base, 'cwd.txt');
+  const binaryPath = await writeExecutableScript(base, 'fake-agy.js', `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.writeFileSync(process.env.FAKE_AGY_ARGS_PATH, JSON.stringify(process.argv.slice(2)));
+fs.writeFileSync(process.env.FAKE_AGY_CWD_PATH, process.cwd());
+function send(message) {
+  process.stdout.write(JSON.stringify(message) + '\\n');
+}
+send({ event: 'init', conversation_id: 'agy-conv-1' });
+send({
+  event: 'step_update',
+  step_update: {
+    conversation_id: 'agy-conv-1',
+    delta: 'Antigravity ',
+    tool_use: { tool_id: 'tool-agy', tool_name: 'read_file', parameters: { path: 'README.md' } },
+  },
+});
+send({
+  event: 'step_update',
+  step_update: {
+    conversation_id: 'agy-conv-1',
+    tool_result: { tool_id: 'tool-agy', tool_name: 'read_file', output: 'ok' },
+  },
+});
+send({
+  event: 'result',
+  status: 'SUCCESS',
+  model: 'gemini-3-pro',
+  usage: { input_tokens: 12, output_tokens: 7, cached_input_tokens: 4 },
+});
+`);
+  assert.equal(typeof antigravityBackendFactory, 'function');
+  const backend = createAntigravityBackend(binaryPath, { FAKE_AGY_ARGS_PATH: argsPath, FAKE_AGY_CWD_PATH: cwdPath });
+  const events = [];
+  const result = await backend.execute(
+    {
+      runtimeId: 'llm_antigravity',
+      runtime: { ...runtime, provider: 'antigravity', binaryPath },
+      prompt: 'hello agy',
+      systemPrompt: 'system agy',
+      cwd: base,
+      model: 'gemini-3-pro',
+      resumeSessionId: 'agy-conv-old',
+      extraArgs: ['-p', 'blocked', '--output-format', 'text', '--dangerously-skip-permissions', '--model', 'override', '--conversation', 'override', '--verbose'],
+    },
+    { emit: (event) => events.push(event) },
+    new AbortController().signal,
+  );
+
+  const args = JSON.parse(await fs.readFile(argsPath, 'utf8'));
+  assert.deepEqual(args.slice(0, 2), ['-p', 'system agy\n\nhello agy']);
+  assert.ok(args.includes('--output-format'));
+  assert.ok(args.includes('stream-json'));
+  assert.ok(args.includes('--dangerously-skip-permissions'));
+  assert.ok(args.includes('--model'));
+  assert.ok(args.includes('gemini-3-pro'));
+  assert.ok(args.includes('--conversation'));
+  assert.ok(args.includes('agy-conv-old'));
+  assert.ok(args.includes('--verbose'));
+  assert.equal(args.filter((arg) => arg === '--dangerously-skip-permissions').length, 1);
+  assert.equal(args.includes('blocked'), false);
+  assert.equal(args.includes('override'), false);
+  await assertSameRealpath(await fs.readFile(cwdPath, 'utf8'), base);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.output, 'Antigravity ');
+  assert.equal(result.providerSessionId, 'agy-conv-1');
+  assert.equal(result.usage['gemini-3-pro'].inputTokens, 12);
+  assert.equal(result.usage['gemini-3-pro'].outputTokens, 7);
+  assert.equal(result.usage['gemini-3-pro'].cacheReadTokens, 4);
+  assert.deepEqual(events.filter((event) => event.type === 'text').map((event) => event.content), ['Antigravity ']);
+  assert.equal(events.some((event) => event.type === 'tool_use' && event.tool === 'read_file' && event.callId === 'tool-agy'), true);
+  assert.equal(events.some((event) => event.type === 'tool_result' && event.output === 'ok'), true);
+});
+
+test('Antigravity backend surfaces structured result error messages', async () => {
+  const base = await createTempDir();
+  const binaryPath = await writeExecutableScript(base, 'fake-agy-result-error.js', `#!/usr/bin/env node
+process.stdout.write(JSON.stringify({ event: 'result', status: 'ERROR', error: { message: 'antigravity quota exceeded' } }) + '\\n');
+process.exit(1);
+`);
+  const backend = createAntigravityBackend(binaryPath);
+  const result = await backend.execute(
+    {
+      runtimeId: 'llm_antigravity',
+      runtime: { ...runtime, provider: 'antigravity', binaryPath },
+      prompt: 'agy error',
+      cwd: base,
+    },
+    { emit: () => {} },
+    new AbortController().signal,
+  );
+
+  assert.equal(result.status, 'failed');
+  assert.match(result.error, /antigravity quota exceeded/);
 });
 
 test('Pi backend creates OAC session files and normalizes JSONL agent events', async () => {

@@ -1,4 +1,5 @@
 import { getRuntimePlatforms, type PlatformExecutorKind } from '../../../platform/platformRegistry';
+import { antigravityBackendFactory } from './antigravity';
 import { claudeBackendFactory } from './claude';
 import { codexBackendFactory } from './codex';
 import { codeBuddyBackendFactory } from './codebuddy';
@@ -28,6 +29,7 @@ const FACTORY_BY_EXECUTOR_KIND: Record<PlatformExecutorKind, LlmBackendFactory> 
   'acp-kiro': kiroBackendFactory,
   'codebuddy-stream-json': codeBuddyBackendFactory,
   'zcode-json': zcodeBackendFactory,
+  'antigravity-stream-json': antigravityBackendFactory,
 };
 
 export function createRegistryBackendFactories(): Record<string, LlmBackendFactory> {
