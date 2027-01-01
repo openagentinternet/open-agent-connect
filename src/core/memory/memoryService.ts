@@ -14,6 +14,11 @@ import { buildExperiencePromptBlocksXml, RECENT_SUMMARIES_PROMPT_DAYS } from './
 import { createImpressionStore, type ImpressionStore } from './impressionStore';
 import { buildKnowledgeBlock, KNOWLEDGE_PROMPT_MAX_ITEMS } from './knowledgePromptBlocks';
 import { createKnowledgeStore, type KnowledgeStore } from './knowledgeStore';
+import {
+  createJepaWorldModelStore,
+  formatJepaWorldModelPromptBlock,
+  type JepaWorldModelStore,
+} from './jepaWorldModel';
 import { buildKnowledgeBasesPromptBlock } from '../knowledgebase/promptBlocks';
 import { createKnowledgeBaseService, type KnowledgeBaseService } from '../knowledgebase/service';
 import type { KnowledgeBaseStore } from '../knowledgebase/store';
@@ -124,6 +129,7 @@ export async function buildMemoryBlocksForRequest(
     knowledgeBases?: KnowledgeBaseStore;
     experience?: ExperienceStore;
     impressions?: ImpressionStore;
+    jepaWorldModel?: JepaWorldModelStore;
   } = {},
 ): Promise<MemoryBlocksResult> {
   const memory = stores.memory ?? createMemoryStore(paths);
@@ -187,6 +193,7 @@ export async function buildMemoryBlocksForRequest(
   // cowork channel — A2A replies do not get the knowledge block.
   let knowledgeXml = '';
   let knowledgeBasesXml = '';
+  let jepaWorldModelXml = '';
   if (resolution.ownerReadPolicy === 'all') {
     const knowledgeEntries = await knowledge.listKnowledge({
       status: 'active',
@@ -206,6 +213,12 @@ export async function buildMemoryBlocksForRequest(
       await kbService.ensureDefaultKnowledgeBase(path.basename(paths.profileRoot));
       knowledgeBasesXml = buildKnowledgeBasesPromptBlock(await kbService.store.listKnowledgeBases());
     }
+    try {
+      const jepaStore = stores.jepaWorldModel ?? createJepaWorldModelStore(paths);
+      jepaWorldModelXml = await formatJepaWorldModelPromptBlock(jepaStore);
+    } catch {
+      jepaWorldModelXml = '';
+    }
   }
 
   // Person-anchor cognition block for direct external (A2A 1:1) conversations.
@@ -224,7 +237,7 @@ export async function buildMemoryBlocksForRequest(
   }
 
   return {
-    xml: [scopedXml, experienceXml, knowledgeXml, knowledgeBasesXml, cognitionXml].filter(Boolean).join('\n\n'),
+    xml: [scopedXml, experienceXml, knowledgeXml, knowledgeBasesXml, jepaWorldModelXml, cognitionXml].filter(Boolean).join('\n\n'),
     policy,
     resolution,
   };
