@@ -24,6 +24,11 @@ import { buildScopedMemoryPromptBlocks } from './memoryPromptBlocks';
 import { resolveMemoryScopes, type ResolvedMemoryScopes } from './memoryScopeResolver';
 import { createMemoryPolicyStore, type MemoryPolicyStore } from './memoryPolicy';
 import { createMemoryStore, type MemoryStore } from './memoryStore';
+import {
+  createWorldlineAnchorStore,
+  formatWorldlineAnchorsPromptBlock,
+  type WorldlineAnchorStore,
+} from './worldlineAnchorStore';
 import { normalizeMemoryMatchKey, scoreDeleteMatch } from './memoryText';
 import type {
   ApplyTurnMemoryUpdatesOptions,
@@ -187,6 +192,7 @@ export async function buildMemoryBlocksForRequest(
   // cowork channel — A2A replies do not get the knowledge block.
   let knowledgeXml = '';
   let knowledgeBasesXml = '';
+  let worldlineXml = '';
   if (resolution.ownerReadPolicy === 'all') {
     const knowledgeEntries = await knowledge.listKnowledge({
       status: 'active',
@@ -206,6 +212,19 @@ export async function buildMemoryBlocksForRequest(
       await kbService.ensureDefaultKnowledgeBase(path.basename(paths.profileRoot));
       knowledgeBasesXml = buildKnowledgeBasesPromptBlock(await kbService.store.listKnowledgeBases());
     }
+    try {
+      const worldline: WorldlineAnchorStore = createWorldlineAnchorStore(paths);
+      const [unspentAnchors, trustSummaries] = await Promise.all([
+        worldline.getUnspentAnchors({ limit: 30 }),
+        worldline.getAllTrustSummaries(),
+      ]);
+      worldlineXml = formatWorldlineAnchorsPromptBlock({
+        unspentAnchors,
+        trustSummaries,
+      });
+    } catch {
+      // Worldline anchor injection is best-effort.
+    }
   }
 
   // Person-anchor cognition block for direct external (A2A 1:1) conversations.
@@ -224,7 +243,7 @@ export async function buildMemoryBlocksForRequest(
   }
 
   return {
-    xml: [scopedXml, experienceXml, knowledgeXml, knowledgeBasesXml, cognitionXml].filter(Boolean).join('\n\n'),
+    xml: [scopedXml, experienceXml, worldlineXml, knowledgeXml, knowledgeBasesXml, cognitionXml].filter(Boolean).join('\n\n'),
     policy,
     resolution,
   };
